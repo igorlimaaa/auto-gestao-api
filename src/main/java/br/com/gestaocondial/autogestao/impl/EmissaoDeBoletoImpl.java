@@ -90,6 +90,8 @@ public class EmissaoDeBoletoImpl implements EmissaoDeBoletoService {
 
 	private static final DateTimeFormatter MES_ANO_CURTO = DateTimeFormatter.ofPattern("MMyy");
 
+	private static final DateTimeFormatter ANO_CURTO = DateTimeFormatter.ofPattern("yy");
+
 	private static final int TAMANHO_MAXIMO_DA_FALHA = 200;
 
 	private final CobrancaOrdinariaRepository cobrancaRepository;
@@ -403,13 +405,19 @@ public class EmissaoDeBoletoImpl implements EmissaoDeBoletoService {
 		return 1;
 	}
 
-	/** Boleto que o banco já tem com o mesmo seuNumero e vencimento (emitido numa rodada que caiu no meio). */
+	/**
+	 * Boleto que o banco já tem para a unidade no mesmo vencimento: o deste sistema ({@code seuNumero} igual,
+	 * emitido numa rodada que caiu no meio) ou o do internet banking ({@code <número>-<AA>}, o padrão da
+	 * recorrência antiga) que a importação ainda não trouxe (ou deixou como pendência). Nos dois casos não se
+	 * emite outro: a cobrança passa a apontar para o que existe.
+	 */
 	private String jaEmitido(Emissao emissao) {
 		LocalDate vencimento = LocalDate.parse(emissao.boleto().dataVencimento());
+		String legado = seuNumeroDoInternetBanking(emissao.unidade(), vencimento);
 		return banco.listar(emissao.idCondominio(), vencimento, vencimento).stream()
 				.map(InterCobranca::cobranca)
 				.filter(c -> c != null && c.codigoSolicitacao() != null
-						&& emissao.boleto().seuNumero().equals(c.seuNumero())
+						&& (emissao.boleto().seuNumero().equals(c.seuNumero()) || legado.equals(c.seuNumero()))
 						&& !SituacoesDoBanco.cancelada(c.situacao()))
 				.map(InterCobranca.Cobranca::codigoSolicitacao)
 				.findFirst().orElse(null);
@@ -455,6 +463,11 @@ public class EmissaoDeBoletoImpl implements EmissaoDeBoletoService {
 	 * {@code <número da unidade>-<MMAA>} (ex. {@code 1203-0127}): único por unidade e mês, e no mesmo formato
 	 * "número-ano" que a importação dos boletos entende (o último trecho de 4 dígitos).
 	 */
+	/** O {@code seuNumero} dos boletos da recorrência do internet banking: {@code <número>-<AA>}. */
+	static String seuNumeroDoInternetBanking(Unidade unidade, LocalDate vencimento) {
+		return unidade.getNumero().trim() + "-" + vencimento.format(ANO_CURTO);
+	}
+
 	static String seuNumero(Unidade unidade, LocalDate competencia) {
 		return unidade.getNumero().trim() + "-" + competencia.format(MES_ANO_CURTO);
 	}

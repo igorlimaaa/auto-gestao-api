@@ -240,7 +240,7 @@ só foi testada com mocks).
   com a gestão). (2) **Retomar** `EMITINDO`. (3) **D-15** (`dias-antes-do-vencimento`): unidade ativa sem Pix
   que cubra o mês (autorização `APROVADA` valendo no vencimento, Pix liberado, ainda ≥ D-2) recebe o boleto.
   O `POST` **não é idempotente**: `etapaBoleto = EMITINDO` e `seuNumero` são gravados antes, e toda emissão
-  primeiro procura na listagem do banco um boleto com o mesmo `seuNumero` e vencimento. `seuNumero` =
+  primeiro procura na listagem do banco um boleto com o mesmo `seuNumero` (ou o `<número>-<AA>` do internet banking, ainda não importado) e vencimento — achou, aponta para ele em vez de emitir. `seuNumero` =
   `<número>-<MMAA>` (`1203-0127`, ≤ 15 caracteres; compatível com o padrão "número-ano" da importação).
   Multa `PERCENTUAL` = `valorMulta`; mora `TAXAMENSAL` = `valorJuros` (% ao mês); sem valor, o boleto vai sem.
   `numDiasAgenda` = `dias-agenda` (60). Pagador: o devedor do Pix, senão o primeiro morador da unidade com

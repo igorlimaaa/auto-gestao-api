@@ -300,6 +300,26 @@ class EmissaoDeBoletoImplTest {
 	}
 
 	@Test
+	void boletoDoInternetBankingAindaNaoImportadoNaoGeraOutro() {
+		morador(unidade101);
+		// O boleto do mês já existe no banco (recorrência antiga, seuNumero "101-AA"), mas a importação ainda
+		// não o trouxe: a emissão acha pela listagem e só aponta para ele.
+		when(banco.listar(anyLong(), any(), any())).thenAnswer(inv -> {
+			LocalDate vencimento = inv.getArgument(1);
+			return List.of(new InterCobranca(new InterCobranca.Cobranca(CODIGO,
+					"101-" + String.format("%02d", vencimento.getYear() % 100), "A_RECEBER", null, null, vencimento,
+					new BigDecimal("850"), null, null), null, null));
+		});
+
+		emissao.processar(hoje.atTime(9, 0));
+
+		verify(banco, never()).emitir(anyLong(), any());
+		CobrancaOrdinaria ligada = unica();
+		assertEquals(EtapaBoletoEnum.EMITIDO, ligada.getEtapaBoleto());
+		assertEquals(CODIGO, ligada.getCodigoSolicitacao());
+	}
+
+	@Test
 	void recusaDoBancoMarcaFalhou() {
 		morador(unidade101);
 		when(banco.emitir(anyLong(), any())).thenThrow(new InterApiException("HTTP 400", null, 400));
