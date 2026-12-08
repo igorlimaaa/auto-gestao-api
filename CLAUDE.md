@@ -207,7 +207,8 @@ só foi testada com mocks).
   (`Condominio.diaVencimentoTaxaOrdinaria`; sem ele, o dia do `dataInicial` da autorização; dia 31 vira o
   último dia em mês curto) entra na janela D-n (`dias-antes-do-vencimento`, padrão 7) até D-2, grava a
   cobrança da competência em `tb_cobranca_ordinaria` (`origemCobranca = PIX_AUTOMATICO`, sem
-  `codigoSolicitacao`; valor = `valorTaxaCondominial` com o desconto da unidade; isenta não gera) e faz o
+  `codigoSolicitacao`; valor = `valorTaxaCondominial` com o desconto da unidade; isenta paga só as taxas extras do mês e, sem
+  elas, não gera) e faz o
   `PUT /pix/v2/cobr/{txid}`. txid = `GCPA` + id da unidade (15 dígitos) + `C` + `AAAAMM`, gravado antes
   do `PUT`: repetir nunca cria a segunda cobr do mês. Etapas (`EtapaPixAutomaticoEnum`): `AGENDANDO` →
   `AGUARDANDO_ACEITE` → `ATIVA` → `PAGA`; `FALHOU` (banco recusou criar, ou prazo passou) e `NAO_PAGA`

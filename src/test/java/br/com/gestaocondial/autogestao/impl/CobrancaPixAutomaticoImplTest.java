@@ -200,7 +200,7 @@ class CobrancaPixAutomaticoImplTest {
 	}
 
 	@Test
-	void unidadeIsentaNaoECobrada() {
+	void unidadeIsentaSemTaxaExtraNaoECobrada() {
 		unidade101.setPercentualDescontoTaxa(new BigDecimal("100"));
 		unidade101 = unidadeRepository.save(unidade101);
 		autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
@@ -389,6 +389,25 @@ class CobrancaPixAutomaticoImplTest {
 		ArgumentCaptor<NovaCobranca> enviada = ArgumentCaptor.forClass(NovaCobranca.class);
 		verify(pix).criarCobranca(anyLong(), anyString(), enviada.capture());
 		assertEquals(0, new BigDecimal("525.00").compareTo(enviada.getValue().valor()), "425 + 100");
+	}
+
+	@Test
+	void unidadeIsentaPagaSoATaxaExtraDoMes() {
+		condominio.setPossuiTaxaExtra(true);
+		condominio = condominioRepository.save(condominio);
+		taxaExtra(new BigDecimal("300"), 3, vencimento.withDayOfMonth(1).minusMonths(1));
+		unidade101.setPercentualDescontoTaxa(new BigDecimal("100"));
+		unidade101 = unidadeRepository.save(unidade101);
+		autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
+		when(pix.criarCobranca(anyLong(), anyString(), any())).thenAnswer(i -> cobr(i.getArgument(1), "CRIADA"));
+
+		servico.processar();
+
+		ArgumentCaptor<NovaCobranca> enviada = ArgumentCaptor.forClass(NovaCobranca.class);
+		verify(pix).criarCobranca(anyLong(), anyString(), enviada.capture());
+		assertEquals(0, new BigDecimal("100.00").compareTo(enviada.getValue().valor()));
+		assertTrue(enviada.getValue().infoAdicional().startsWith("Taxa extra "), enviada.getValue().infoAdicional());
+		assertEquals(100.0, unica().getValorTaxasExtrasPixAutomatico());
 	}
 
 	@Test

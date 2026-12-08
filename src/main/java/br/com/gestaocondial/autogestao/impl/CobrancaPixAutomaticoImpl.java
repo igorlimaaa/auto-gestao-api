@@ -147,7 +147,7 @@ public class CobrancaPixAutomaticoImpl implements CobrancaPixAutomaticoService {
 			for (AutorizacaoPixAutomatico autorizacao : autorizacaoRepository
 					.findBySituacaoInAndIdRecIsNotNull(EnumSet.of(SituacaoPixAutomaticoEnum.APROVADA))) {
 				Unidade unidade = autorizacao.getUnidade();
-				if (!liberada(unidade) || unidade.isentaDaTaxaOrdinaria()) {
+				if (!liberada(unidade)) {
 					continue;
 				}
 				LocalDate de = maior(hoje.plusDays(DIAS_MINIMOS_ANTES_DO_VENCIMENTO), autorizacao.getDataInicial());
@@ -167,7 +167,8 @@ public class CobrancaPixAutomaticoImpl implements CobrancaPixAutomaticoService {
 						}
 						continue;
 					}
-					BigDecimal taxa = valorDaTaxa(unidade);
+					// Isenta não paga a taxa ordinária, mas paga as taxas extras do mês.
+					BigDecimal taxa = unidade.isentaDaTaxaOrdinaria() ? BigDecimal.ZERO : valorDaTaxa(unidade);
 					if (taxa == null) {
 						log.warn("Pix Automático: condomínio {} sem taxa condominial cadastrada; unidade {} sem cobrança.",
 								unidade.getCondominio().getId(), unidade.getId());
@@ -178,6 +179,9 @@ public class CobrancaPixAutomaticoImpl implements CobrancaPixAutomaticoService {
 					nova.setCompetencia(competencia);
 					nova.setDataVencimento(vencimento);
 					BigDecimal extras = taxasExtrasDaCompetencia(unidade.getCondominio(), competencia);
+					if (taxa.add(extras).signum() <= 0) {
+						continue; // isenta sem taxa extra no mês: nada a cobrar
+					}
 					nova.setValor(taxa.add(extras).doubleValue());
 					nova.setValorTaxasExtrasPixAutomatico(extras.signum() > 0 ? extras.doubleValue() : null);
 					nova.setOrigemCobranca(OrigemCobrancaEnum.PIX_AUTOMATICO);
@@ -445,7 +449,11 @@ public class CobrancaPixAutomaticoImpl implements CobrancaPixAutomaticoService {
 
 	private static String infoAdicional(Passo passo) {
 		String texto = "Taxa condominial " + passo.competencia().format(MES_ANO);
-		return passo.comTaxasExtras() ? texto + " + taxa extra" : texto;
+		if (passo.taxasExtras().signum() <= 0) {
+			return texto;
+		}
+		return passo.valor() != null && passo.valor().compareTo(passo.taxasExtras()) == 0
+				? "Taxa extra " + passo.competencia().format(MES_ANO) : texto + " + taxa extra";
 	}
 
 	/** Dia do condomínio; sem ele, o dia do primeiro vencimento da autorização. */
@@ -540,7 +548,7 @@ public class CobrancaPixAutomaticoImpl implements CobrancaPixAutomaticoService {
 	/** Retrato do que cada passo precisa, lido numa transação curta e usado fora dela. */
 	private record Passo(Long id, Long idCondominio, Unidade unidade, String txid, String idRec,
 			LocalDate competencia, LocalDate vencimento, BigDecimal valor, EtapaPixAutomaticoEnum etapa,
-			boolean comTaxasExtras) {
+			BigDecimal taxasExtras) {
 
 		static Passo de(CobrancaOrdinaria c) {
 			AutorizacaoPixAutomatico autorizacao = c.getAutorizacaoPixAutomatico();
@@ -548,7 +556,8 @@ public class CobrancaPixAutomaticoImpl implements CobrancaPixAutomaticoService {
 					c.getTxidPixAutomatico(), autorizacao == null ? null : autorizacao.getIdRec(), c.getCompetencia(),
 					c.getDataVencimento(), c.getValor() == null ? null : BigDecimal.valueOf(c.getValor()),
 					c.getEtapaPixAutomatico(),
-					c.getValorTaxasExtrasPixAutomatico() != null && c.getValorTaxasExtrasPixAutomatico() > 0);
+					c.getValorTaxasExtrasPixAutomatico() == null ? BigDecimal.ZERO
+							: BigDecimal.valueOf(c.getValorTaxasExtrasPixAutomatico()));
 		}
 	}
 
