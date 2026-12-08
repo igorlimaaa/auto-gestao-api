@@ -25,7 +25,7 @@ class InterCobrancaClientSmokeTest {
 	void listaERecuperaCobrancasReais() {
 		Long idCondominio = Long.valueOf(System.getenv().getOrDefault("INTER_SMOKE_ID_CONDOMINIO", "1"));
 		InterProperties props = new InterProperties("https://cdpj.partners.bancointer.com.br",
-				System.getenv("INTER_SMOKE_DIR"), "boleto-cobranca.read extrato.read rec.read", null);
+				System.getenv("INTER_SMOKE_DIR"), "boleto-cobranca.read extrato.read rec.read", null, null);
 		InterCobrancaClient cliente = new InterCobrancaClient(props, new CredenciaisInterProvider(props));
 
 		LocalDate hoje = LocalDate.now();
@@ -56,7 +56,7 @@ class InterCobrancaClientSmokeTest {
 	void consultaOSaldoReal() {
 		Long idCondominio = Long.valueOf(System.getenv().getOrDefault("INTER_SMOKE_ID_CONDOMINIO", "1"));
 		InterProperties props = new InterProperties("https://cdpj.partners.bancointer.com.br",
-				System.getenv("INTER_SMOKE_DIR"), "boleto-cobranca.read extrato.read rec.read", null);
+				System.getenv("INTER_SMOKE_DIR"), "boleto-cobranca.read extrato.read rec.read", null, null);
 		InterCobrancaClient cliente = new InterCobrancaClient(props, new CredenciaisInterProvider(props));
 
 		InterSaldo saldo = cliente.consultarSaldo(idCondominio);

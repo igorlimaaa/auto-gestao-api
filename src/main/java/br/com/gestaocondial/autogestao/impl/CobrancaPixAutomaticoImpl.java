@@ -1,17 +1,12 @@
 package br.com.gestaocondial.autogestao.impl;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -20,6 +15,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import br.com.gestaocondial.autogestao.banking.GuardaDeAmbienteInter;
 import br.com.gestaocondial.autogestao.banking.InterApiException;
+import br.com.gestaocondial.autogestao.banking.InterCobrancaClient;
+import br.com.gestaocondial.autogestao.banking.SituacoesDoBanco;
 import br.com.gestaocondial.autogestao.banking.InterCobrancaRecorrente;
 import br.com.gestaocondial.autogestao.banking.InterPixAutomaticoClient;
 import br.com.gestaocondial.autogestao.banking.InterPixAutomaticoClient.NovaCobranca;
@@ -27,7 +24,6 @@ import br.com.gestaocondial.autogestao.banking.InterProperties;
 import br.com.gestaocondial.autogestao.domain.AutorizacaoPixAutomatico;
 import br.com.gestaocondial.autogestao.domain.CobrancaOrdinaria;
 import br.com.gestaocondial.autogestao.domain.Condominio;
-import br.com.gestaocondial.autogestao.domain.TaxaExtra;
 import br.com.gestaocondial.autogestao.domain.Unidade;
 import br.com.gestaocondial.autogestao.enumeration.EtapaPixAutomaticoEnum;
 import br.com.gestaocondial.autogestao.enumeration.OrigemCobrancaEnum;
@@ -35,15 +31,15 @@ import br.com.gestaocondial.autogestao.enumeration.SituacaoPixAutomaticoEnum;
 import br.com.gestaocondial.autogestao.exception.PixAutomaticoIndisponivelException;
 import br.com.gestaocondial.autogestao.repository.AutorizacaoPixAutomaticoRepository;
 import br.com.gestaocondial.autogestao.repository.CobrancaOrdinariaRepository;
-import br.com.gestaocondial.autogestao.repository.TaxaExtraRepository;
 import br.com.gestaocondial.autogestao.service.CobrancaPixAutomaticoService;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Cobrança mensal pelo Pix Automático, <b>sem boleto</b>: os boletos recorrentes do condomínio no Inter
- * deixaram de ser emitidos (última emissão em 10/12/2026), então a cobrança do mês nasce aqui.
+ * Cobrança mensal pelo Pix Automático. Os boletos recorrentes do internet banking deixaram de ser emitidos
+ * (última emissão em 10/12/2026): a cobrança do mês de quem tem autorização aprovada nasce aqui, como cobr;
+ * sem pagamento até o vencimento (16h), o {@link EmissaoDeBoletoImpl} emite o boleto do mês.
  *
  * <ol>
  * <li><b>Gerar</b>: para cada unidade liberada com autorização {@code APROVADA}, quando o vencimento do
@@ -55,10 +51,10 @@ import lombok.extern.slf4j.Slf4j;
  * uma segunda cobr.</li>
  * <li><b>Acompanhar</b>: aceite do banco do pagador ({@code ATIVA}), liquidação ({@code CONCLUIDA} →
  * paga) ou encerramento sem pagamento ({@code REJEITADA}/{@code CANCELADA}/{@code EXPIRADA} →
- * {@code NAO_PAGA}, com aviso ao morador e à gestão — não há boleto de reserva).</li>
- * <li><b>Retentar</b>: débito recusado com a cobr ainda {@code ATIVA} (falta de saldo ou limite — os
- * códigos que encerram a cobr não voltam) ganha nova tentativa no dia seguinte, até 3, em datas
- * distintas, até 7 dias corridos depois do vencimento original (política {@code PERMITE_3R_7D}).</li>
+ * {@code NAO_PAGA} — e o boleto do mês sai pelo {@link EmissaoDeBoletoImpl}).</li>
+ * <li><b>Vigiar</b>: depois de substituída por boleto ({@code SUBSTITUIDA_POR_BOLETO}), a cobr ainda é
+ * conferida por {@value #DIAS_DE_VIGILANCIA} dias: se liquidar mesmo assim, o boleto em aberto é cancelado.
+ * Não há retentativa depois do vencimento — sem pagamento no dia, quem cobra é o boleto.</li>
  * </ol>
  *
  * <p>Se já existir cobrança da competência vinda de <b>boleto</b> (importada do banco), o Pix Automático
@@ -77,29 +73,18 @@ public class CobrancaPixAutomaticoImpl implements CobrancaPixAutomaticoService {
 
 	private static final int TAMANHO_MAXIMO_DA_FALHA = 200;
 
-	/** Política {@code PERMITE_3R_7D}: até 3 retentativas... */
-	static final int MAXIMO_DE_RETENTATIVAS = 3;
+	private static final String PAGO_EM_DOBRO = "Pago em dobro";
 
-	/** ...até 7 dias corridos depois do vencimento original. */
-	static final int DIAS_PARA_RETENTAR = 7;
-
-	/**
-	 * Códigos de rejeição da tentativa que, pelo Bacen, encerram a própria cobr ({@code CobRTentativas}):
-	 * retentar não adianta. Recusa por qualquer outro código com a cobr ainda {@code ATIVA} (falta de saldo
-	 * ou de limite) é retentada.
-	 */
-	static final Set<String> CODIGOS_QUE_ENCERRAM_A_COBR = Set.of("AC05", "AM09", "CRNC", "DENC", "DTED", "FCD2",
-			"GRER", "MIDI", "MSUC", "NITX", "UDEI");
-
-	private static final String RECUSOU_A_RETENTATIVA = "o banco recusou a retentativa";
-
-	private static final DateTimeFormatter DIA_MES = DateTimeFormatter.ofPattern("dd/MM");
+	/** Por quantos dias depois do vencimento a cobr substituída por boleto ainda é conferida. */
+	static final int DIAS_DE_VIGILANCIA = 7;
 
 	private final CobrancaOrdinariaRepository cobrancaRepository;
 
 	private final AutorizacaoPixAutomaticoRepository autorizacaoRepository;
 
-	private final TaxaExtraRepository taxaExtraRepository;
+	private final ValorDaCobrancaMensal valores;
+
+	private final InterCobrancaClient boletos;
 
 	private final InterPixAutomaticoClient pixAutomatico;
 
@@ -121,12 +106,15 @@ public class CobrancaPixAutomaticoImpl implements CobrancaPixAutomaticoService {
 			return 0;
 		}
 		try {
-			LocalDate hoje = LocalDate.now();
+			LocalDate hoje = LocalDate.now(ValorDaCobrancaMensal.BRASILIA);
 			int mudancas = 0;
 			// Primeiro o que já está em andamento, depois as novas: uma cobr recém-criada só é
 			// reconsultada na próxima rodada, dando tempo ao banco do pagador.
 			for (Long id : idsEmAndamento()) {
 				mudancas += protegido(id, () -> avancar(id, hoje));
+			}
+			for (Long id : idsSubstituidas(hoje)) {
+				mudancas += protegido(id, () -> vigiar(id));
 			}
 			for (Long id : gerarCobrancasDoMes(hoje)) {
 				mudancas += protegido(id, () -> agendar(id, hoje));
@@ -168,8 +156,8 @@ public class CobrancaPixAutomaticoImpl implements CobrancaPixAutomaticoService {
 						continue;
 					}
 					// Isenta não paga a taxa ordinária, mas paga as taxas extras do mês.
-					BigDecimal taxa = unidade.isentaDaTaxaOrdinaria() ? BigDecimal.ZERO : valorDaTaxa(unidade);
-					if (taxa == null) {
+					ValorDaCobrancaMensal.Composicao valor = valores.calcular(unidade, competencia);
+					if (valor == null) {
 						log.warn("Pix Automático: condomínio {} sem taxa condominial cadastrada; unidade {} sem cobrança.",
 								unidade.getCondominio().getId(), unidade.getId());
 						continue;
@@ -178,12 +166,11 @@ public class CobrancaPixAutomaticoImpl implements CobrancaPixAutomaticoService {
 					nova.setUnidade(unidade);
 					nova.setCompetencia(competencia);
 					nova.setDataVencimento(vencimento);
-					BigDecimal extras = taxasExtrasDaCompetencia(unidade.getCondominio(), competencia);
-					if (taxa.add(extras).signum() <= 0) {
+					if (valor.total().signum() <= 0) {
 						continue; // isenta sem taxa extra no mês: nada a cobrar
 					}
-					nova.setValor(taxa.add(extras).doubleValue());
-					nova.setValorTaxasExtrasPixAutomatico(extras.signum() > 0 ? extras.doubleValue() : null);
+					nova.setValor(valor.total().doubleValue());
+					nova.setValorTaxasExtras(valor.temTaxasExtras() ? valor.taxasExtras().doubleValue() : null);
 					nova.setOrigemCobranca(OrigemCobrancaEnum.PIX_AUTOMATICO);
 					nova.setAutorizacaoPixAutomatico(autorizacao);
 					lista.add(cobrancaRepository.save(nova).getId());
@@ -227,7 +214,7 @@ public class CobrancaPixAutomaticoImpl implements CobrancaPixAutomaticoService {
 		} catch (InterApiException e) {
 			if (recusaDefinitiva(e)) {
 				encerrar(passo.id(), EtapaPixAutomaticoEnum.FALHOU,
-						"Banco recusou a cobr: " + e.getMessage() + " — combinar outra forma de pagamento.");
+						"Banco recusou a cobr: " + e.getMessage() + " — o mês será cobrado por boleto.");
 				log.error("Pix Automático: cobr {} recusada pelo banco; a unidade {} está sem cobrança no mês.",
 						passo.txid(), passo.unidade().getId());
 			} else {
@@ -258,7 +245,7 @@ public class CobrancaPixAutomaticoImpl implements CobrancaPixAutomaticoService {
 				// O PUT anterior não chegou ao banco: tenta de novo, com o mesmo txid, enquanto houver prazo.
 				if (hoje.plusDays(DIAS_MINIMOS_ANTES_DO_VENCIMENTO).isAfter(passo.vencimento())) {
 					encerrar(idCobranca, EtapaPixAutomaticoEnum.FALHOU,
-							"Prazo para agendar a cobr passou — combinar outra forma de pagamento.");
+							"Prazo para agendar a cobr passou — o mês será cobrado por boleto.");
 					log.error("Pix Automático: prazo da cobr {} passou; a unidade {} está sem cobrança no mês.",
 							passo.txid(), passo.unidade().getId());
 					return 1;
@@ -270,93 +257,61 @@ public class CobrancaPixAutomaticoImpl implements CobrancaPixAutomaticoService {
 			log.error("Pix Automático: cobr {} (etapa {}) não encontrada no banco.", passo.txid(), passo.etapa());
 			return 0;
 		}
-		boolean mudou = aplicar(passo, noBanco.get());
-		boolean retentou = noBanco.get().ativa() && retentarSePreciso(passo, noBanco.get(), hoje);
-		return mudou || retentou ? 1 : 0;
+		return aplicar(passo, noBanco.get()) ? 1 : 0;
+	}
+
+	private List<Long> idsSubstituidas(LocalDate hoje) {
+		List<Long> ids = transacao.execute(status -> cobrancaRepository
+				.findByEtapaPixAutomaticoAndDataVencimentoGreaterThanEqualOrderByIdAsc(
+						EtapaPixAutomaticoEnum.SUBSTITUIDA_POR_BOLETO, hoje.minusDays(DIAS_DE_VIGILANCIA))
+				.stream().filter(c -> c.getTxidPixAutomatico() != null).map(CobrancaOrdinaria::getId).toList());
+		return ids == null ? List.of() : ids;
 	}
 
 	/**
-	 * Débito recusado com a cobr ainda {@code ATIVA}: pede nova tentativa para o dia seguinte, se ainda
-	 * couber na política (3 retentativas, datas distintas, até 7 dias corridos do vencimento original).
+	 * A cobr substituída por boleto liquidou mesmo assim (o cancelamento não pegou, ou o débito saiu tarde)?
+	 * Então o mês está pago pelo Pix: cancela o boleto em aberto. Pago pelos dois, só o aviso — a devolução
+	 * é com a gestão.
 	 */
-	private boolean retentarSePreciso(Passo passo, InterCobrancaRecorrente cobr, LocalDate hoje) {
-		if (cobr.temTentativaEmAberto()) {
-			return false;
+	private int vigiar(Long idCobranca) {
+		Passo passo = transacao.execute(status -> cobrancaRepository.findById(idCobranca).map(Passo::de).orElse(null));
+		if (passo == null || passo.etapa() != EtapaPixAutomaticoEnum.SUBSTITUIDA_POR_BOLETO) {
+			return 0;
 		}
-		InterCobrancaRecorrente.Tentativa ultima = cobr.ultimaTentativa().orElse(null);
-		if (ultima == null || !ultima.rejeitada()) {
-			return false;
+		Optional<InterCobrancaRecorrente> noBanco = pixAutomatico.consultarCobranca(passo.idCondominio(), passo.txid());
+		if (noBanco.isEmpty() || !noBanco.get().concluida()) {
+			return 0;
 		}
-		String codigo = ultima.codigoDeRejeicao();
-		if (codigo != null && CODIGOS_QUE_ENCERRAM_A_COBR.contains(codigo)) {
-			return false; // o banco encerra a cobr; a próxima consulta a leva a NAO_PAGA
-		}
-		Retentativas feitas = transacao.execute(status -> cobrancaRepository.findById(passo.id())
-				.map(c -> new Retentativas(c.getRetentativasPixAutomatico(), c.getDataUltimaRetentativaPixAutomatico(),
-						c.getFalhaPixAutomatico()))
+		BoletoDoMes boleto = transacao.execute(status -> cobrancaRepository.findById(idCobranca)
+				.map(c -> new BoletoDoMes(c.getCodigoSolicitacao(),
+						c.getDataPagamento() != null || SituacoesDoBanco.paga(c.getSituacaoBanco()),
+						SituacoesDoBanco.cancelada(c.getSituacaoBanco()), c.getFalhaPixAutomatico()))
 				.orElse(null));
-		if (feitas == null) {
-			return false;
+		if (boleto == null) {
+			return 0;
 		}
-		String recusa = "Débito recusado" + (codigo == null ? "" : " (" + codigo + ")");
-		LocalDate data = proximaRetentativa(hoje, passo.vencimento(), ultima.data(), feitas.quantidade(),
-				feitas.ultima());
-		if (data == null) {
-			if (feitas.falha() != null && feitas.falha().contains(RECUSOU_A_RETENTATIVA)) {
-				return false; // mantém o motivo que o banco deu
+		if (boleto.pago()) {
+			if (boleto.falha() != null && boleto.falha().startsWith(PAGO_EM_DOBRO)) {
+				return 0;
 			}
-			anotarFalha(passo.id(), recusa + "; sem nova tentativa (limite de 3 ou de 7 dias do vencimento) "
-					+ "— combinar o pagamento com o morador.");
-			return false;
+			anotarFalha(idCobranca, PAGO_EM_DOBRO + ": pela cobr do Pix e pelo boleto — devolver um dos pagamentos.");
+			log.error("Pix Automático: unidade {} pagou a competência {} pelo Pix (cobr {}) e pelo boleto {}. "
+					+ "Devolver um dos pagamentos.", passo.unidade().getId(), passo.competencia(), passo.txid(),
+					boleto.codigo());
+			return 1;
 		}
-		guarda.exigirUnidadeLiberada(passo.unidade());
-		try {
-			pixAutomatico.solicitarRetentativa(passo.idCondominio(), passo.txid(), data);
-		} catch (InterApiException e) {
-			if (recusaDefinitiva(e)) {
-				// O banco não aceita (política sem retentativa, data fora da janela...): não insistir a cada hora.
-				alterar(passo.id(), c -> {
-					c.setRetentativasPixAutomatico(MAXIMO_DE_RETENTATIVAS);
-					c.setFalhaPixAutomatico(limitar(recusa + "; " + RECUSOU_A_RETENTATIVA + ": " + e.getMessage()
-							+ " — combinar o pagamento com o morador."));
-				});
-				log.error("Pix Automático: retentativa da cobr {} recusada pelo banco.", passo.txid());
-			} else {
-				anotarFalha(passo.id(), recusa + "; falha ao pedir a retentativa (nova chance na próxima rodada): "
-						+ e.getMessage());
-			}
-			return false;
+		if (boleto.codigo() != null && !boleto.cancelado()) {
+			guarda.exigirEmissaoDeBoletoLiberada(passo.unidade());
+			boletos.cancelar(passo.idCondominio(), boleto.codigo(), "Pago pelo Pix Automático");
 		}
-		int numero = feitas.quantidade() + 1;
-		alterar(passo.id(), c -> {
-			c.setRetentativasPixAutomatico(numero);
-			c.setDataUltimaRetentativaPixAutomatico(data);
-			c.setFalhaPixAutomatico(limitar(recusa + "; nova tentativa em " + data.format(DIA_MES) + " (" + numero
-					+ "/" + MAXIMO_DE_RETENTATIVAS + ")."));
+		alterar(idCobranca, c -> {
+			c.setSituacaoCobr(noBanco.get().status());
+			c.setOrigemCobranca(OrigemCobrancaEnum.PIX_AUTOMATICO); // a sincronização dos boletos larga dela
+			marcarPaga(c);
 		});
-		log.warn("Pix Automático: débito da cobr {} recusado ({}); retentativa {}/{} pedida para {}.", passo.txid(),
-				codigo, numero, MAXIMO_DE_RETENTATIVAS, data);
-		return true;
-	}
-
-	/**
-	 * Data da próxima retentativa, ou nula se a política não permite mais: amanhã (o Bacen exige data
-	 * futura), depois da tentativa recusada e da última retentativa pedida (datas distintas), no máximo
-	 * 3 retentativas e até 7 dias corridos depois do vencimento original.
-	 */
-	static LocalDate proximaRetentativa(LocalDate hoje, LocalDate vencimento, LocalDate dataDaRecusada,
-			int retentativasFeitas, LocalDate ultimaRetentativa) {
-		if (retentativasFeitas >= MAXIMO_DE_RETENTATIVAS || vencimento == null) {
-			return null;
-		}
-		LocalDate data = hoje.plusDays(1);
-		if (dataDaRecusada != null && !data.isAfter(dataDaRecusada)) {
-			data = dataDaRecusada.plusDays(1);
-		}
-		if (ultimaRetentativa != null && !data.isAfter(ultimaRetentativa)) {
-			data = ultimaRetentativa.plusDays(1);
-		}
-		return data.isAfter(vencimento.plusDays(DIAS_PARA_RETENTAR)) ? null : data;
+		log.warn("Pix Automático: cobr {} liquidou depois de substituída por boleto; boleto {} cancelado.",
+				passo.txid(), boleto.codigo());
+		return 1;
 	}
 
 	/** O que a situação da cobr no banco significa para a cobrança do mês. */
@@ -399,61 +354,10 @@ public class CobrancaPixAutomaticoImpl implements CobrancaPixAutomaticoService {
 		return String.format("GCPA%015dC%04d%02d", idUnidade, competencia.getYear(), competencia.getMonthValue());
 	}
 
-	/** Taxa do condomínio com o desconto da unidade; nula se o condomínio não tem taxa cadastrada. */
-	static BigDecimal valorDaTaxa(Unidade unidade) {
-		Double taxa = unidade.getCondominio().getValorTaxaCondominial();
-		if (taxa == null || taxa <= 0) {
-			return null;
-		}
-		BigDecimal desconto = unidade.getPercentualDescontoTaxa() == null ? BigDecimal.ZERO
-				: unidade.getPercentualDescontoTaxa();
-		BigDecimal fator = BigDecimal.ONE.subtract(desconto.divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP));
-		return BigDecimal.valueOf(taxa).multiply(fator).setScale(2, RoundingMode.HALF_UP);
-	}
-
-	/**
-	 * Soma das parcelas de taxas extras do condomínio que caem na competência (vale para toda unidade, sem o
-	 * desconto da taxa ordinária). Cada taxa extra é o valor por unidade, dividido em {@code numeroParcelas}
-	 * parcelas (sem parcelas = parcela única) cobradas em meses seguidos a partir do mês seguinte ao do
-	 * cadastro; a última parcela absorve o arredondamento. Condomínio sem {@code possuiTaxaExtra} não soma
-	 * nada.
-	 */
-	BigDecimal taxasExtrasDaCompetencia(Condominio condominio, LocalDate competencia) {
-		if (!Boolean.TRUE.equals(condominio.getPossuiTaxaExtra())) {
-			return BigDecimal.ZERO;
-		}
-		return taxaExtraRepository.findAllByCondominioId(condominio.getId()).stream()
-				.map(taxa -> parcelaNaCompetencia(taxa, competencia)).reduce(BigDecimal.ZERO, BigDecimal::add);
-	}
-
-	static BigDecimal parcelaNaCompetencia(TaxaExtra taxa, LocalDate competencia) {
-		if (taxa.getValorTaxaExtra() == null || taxa.getValorTaxaExtra() <= 0 || taxa.getDataCadastro() == null) {
-			return BigDecimal.ZERO;
-		}
-		int parcelas = taxa.getNumeroParcelas() == null || taxa.getNumeroParcelas() < 1 ? 1 : taxa.getNumeroParcelas();
-		LocalDate primeira = mesDoCadastro(taxa.getDataCadastro()).plusMonths(1);
-		long indice = ChronoUnit.MONTHS.between(primeira, competencia.withDayOfMonth(1));
-		if (indice < 0 || indice >= parcelas) {
-			return BigDecimal.ZERO;
-		}
-		BigDecimal total = BigDecimal.valueOf(taxa.getValorTaxaExtra()).setScale(2, RoundingMode.HALF_UP);
-		BigDecimal parcela = total.divide(BigDecimal.valueOf(parcelas), 2, RoundingMode.HALF_UP);
-		return indice == parcelas - 1 ? total.subtract(parcela.multiply(BigDecimal.valueOf(parcelas - 1L))) : parcela;
-	}
-
-	private static LocalDate mesDoCadastro(Date data) {
-		LocalDate dia = data instanceof java.sql.Date sql ? sql.toLocalDate()
-				: data.toInstant().atZone(ZoneId.of("America/Sao_Paulo")).toLocalDate();
-		return dia.withDayOfMonth(1);
-	}
-
 	private static String infoAdicional(Passo passo) {
-		String texto = "Taxa condominial " + passo.competencia().format(MES_ANO);
-		if (passo.taxasExtras().signum() <= 0) {
-			return texto;
-		}
-		return passo.valor() != null && passo.valor().compareTo(passo.taxasExtras()) == 0
-				? "Taxa extra " + passo.competencia().format(MES_ANO) : texto + " + taxa extra";
+		BigDecimal valor = passo.valor() == null ? BigDecimal.ZERO : passo.valor();
+		return new ValorDaCobrancaMensal.Composicao(valor.subtract(passo.taxasExtras()), passo.taxasExtras())
+				.descricao(passo.competencia().format(MES_ANO));
 	}
 
 	/** Dia do condomínio; sem ele, o dia do primeiro vencimento da autorização. */
@@ -475,13 +379,14 @@ public class CobrancaPixAutomaticoImpl implements CobrancaPixAutomaticoService {
 	}
 
 	/** 4xx que não é de autenticação nem de limite: repetir não vai mudar a resposta. */
-	private static boolean recusaDefinitiva(InterApiException e) {
+	static boolean recusaDefinitiva(InterApiException e) {
 		Integer status = e.getStatusHttp();
 		return status != null && status >= 400 && status < 500 && status != 401 && status != 403 && status != 408
 				&& status != 429;
 	}
 
-	private static void marcarPaga(CobrancaOrdinaria cobranca) {
+	/** Liquidada pela cobr do Pix Automático. Usado também pelo {@link EmissaoDeBoletoImpl}. */
+	static void marcarPaga(CobrancaOrdinaria cobranca) {
 		cobranca.setEtapaPixAutomatico(EtapaPixAutomaticoEnum.PAGA);
 		if (cobranca.getDataPagamento() == null) {
 			cobranca.setDataPagamento(LocalDate.now());
@@ -556,12 +461,11 @@ public class CobrancaPixAutomaticoImpl implements CobrancaPixAutomaticoService {
 					c.getTxidPixAutomatico(), autorizacao == null ? null : autorizacao.getIdRec(), c.getCompetencia(),
 					c.getDataVencimento(), c.getValor() == null ? null : BigDecimal.valueOf(c.getValor()),
 					c.getEtapaPixAutomatico(),
-					c.getValorTaxasExtrasPixAutomatico() == null ? BigDecimal.ZERO
-							: BigDecimal.valueOf(c.getValorTaxasExtrasPixAutomatico()));
+					c.getValorTaxasExtras() == null ? BigDecimal.ZERO : BigDecimal.valueOf(c.getValorTaxasExtras()));
 		}
 	}
 
-	private record Retentativas(int quantidade, LocalDate ultima, String falha) {
+	private record BoletoDoMes(String codigo, boolean pago, boolean cancelado, String falha) {
 	}
 
 }

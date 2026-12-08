@@ -13,6 +13,8 @@ public interface PessoaRepository extends JpaRepository<Pessoa, Long>, JpaSpecif
 
 	List<Pessoa> findByCondominioId(Long condominioId);
 
+	List<Pessoa> findByUnidadeIdOrderByIdAsc(Long idUnidade);
+
 	long countByCondominioId(Long condominioId);
 
 	/** Cadastro do morador a partir do e-mail do login — base de "a unidade do usuário". */

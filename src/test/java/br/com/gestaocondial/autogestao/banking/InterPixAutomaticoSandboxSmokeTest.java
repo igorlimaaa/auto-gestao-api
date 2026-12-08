@@ -53,7 +53,7 @@ class InterPixAutomaticoSandboxSmokeTest {
 	void sondaOPixAutomaticoNoSandbox() throws Exception {
 		String diretorio = System.getenv("INTER_PIX_SANDBOX_DIR");
 		Long id = Long.valueOf(System.getenv().getOrDefault("INTER_PIX_SANDBOX_ID", "1"));
-		InterProperties props = new InterProperties(URL_BASE, diretorio, "", new InterProperties.PixAutomatico(true, "", List.of(), 7));
+		InterProperties props = new InterProperties(URL_BASE, diretorio, "", new InterProperties.PixAutomatico(true, "", List.of(), 7), null);
 		new GuardaDeAmbienteInter(props).verificar();
 		credencial = new CredenciaisInterProvider(props).buscar(id).orElseThrow();
 		http = HttpClient.newBuilder().sslContext(InterSslContexts.criar(credencial))

@@ -55,6 +55,7 @@ public class GuardaDeAmbienteInter implements InitializingBean {
 	}
 
 	void verificar() {
+		verificarEmissaoDeBoleto();
 		if (!propriedades.pixAutomaticoHabilitado()) {
 			return;
 		}
@@ -91,6 +92,48 @@ public class GuardaDeAmbienteInter implements InitializingBean {
 		if (!unidadeLiberada(unidade, propriedades.unidadesLiberadasParaPixAutomatico())) {
 			throw new PixAutomaticoIndisponivelException(
 					"O Pix Automático ainda não está disponível para esta unidade.");
+		}
+	}
+
+	/**
+	 * Emissão de boleto pelo sistema: mesmas regras de ambiente do Pix Automático, com lista própria
+	 * ({@code banking.inter.emissao-boleto.unidades-liberadas}) — em produção, vazia impede a subida.
+	 */
+	private void verificarEmissaoDeBoleto() {
+		if (!propriedades.emissaoDeBoletoHabilitada()) {
+			return;
+		}
+		String host = hostValidado(propriedades.urlBase());
+		if (HOST_SANDBOX.equals(host)) {
+			for (Path certificado : certificadosEm(propriedades.diretorioCredenciais())) {
+				verificarEmissor(certificado);
+			}
+			log.warn("Emissão de boletos HABILITADA contra o sandbox do Inter.");
+			return;
+		}
+		List<String> liberadas = propriedades.unidadesLiberadasParaEmissaoDeBoleto();
+		if (liberadas.isEmpty()) {
+			throw new AmbienteInterProibidoException("A emissão de boletos está habilitada contra a PRODUÇÃO do "
+					+ "Inter, mas banking.inter.emissao-boleto.unidades-liberadas está vazia.");
+		}
+		log.warn("Emissão de boletos HABILITADA contra a PRODUÇÃO do Inter, restrita às unidades {}.", liberadas);
+	}
+
+	/** O sistema pode emitir (ou cancelar) boleto desta unidade? Com a emissão desligada, nunca. */
+	public boolean emissaoDeBoletoLiberada(Unidade unidade) {
+		if (!propriedades.emissaoDeBoletoHabilitada()) {
+			return false;
+		}
+		if (HOST_SANDBOX.equals(hostValidado(propriedades.urlBase()))) {
+			return true;
+		}
+		return unidadeLiberada(unidade, propriedades.unidadesLiberadasParaEmissaoDeBoleto());
+	}
+
+	/** Recusa a emissão/cancelamento de boleto fora do que a configuração permite. */
+	public void exigirEmissaoDeBoletoLiberada(Unidade unidade) {
+		if (!emissaoDeBoletoLiberada(unidade)) {
+			throw new PixAutomaticoIndisponivelException("A emissão de boletos não está liberada para esta unidade.");
 		}
 	}
 

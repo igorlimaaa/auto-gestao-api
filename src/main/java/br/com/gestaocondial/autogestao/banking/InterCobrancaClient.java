@@ -1,5 +1,6 @@
 package br.com.gestaocondial.autogestao.banking;
 
+import java.math.BigDecimal;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.time.Instant;
@@ -20,13 +21,15 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Cliente <b>somente leitura</b> da API de Cobrança do Banco Inter — apenas {@code GET} de dados;
- * o único {@code POST} é o do token OAuth, exigido pela autenticação. Endpoints, parâmetros de
+ * Cliente da API de Cobrança do Banco Inter. Leitura ({@code GET}) sempre; escrita — emitir e cancelar
+ * boleto ({@link #emitir}, {@link #cancelar}) — só com {@code banking.inter.emissao-boleto.habilitado=true},
+ * e quem chama confere antes a unidade na {@link GuardaDeAmbienteInter}. Endpoints, parâmetros de
  * paginação ({@code paginacao.paginaAtual}, 0-based) e URL do token seguem o SDK oficial
  * (inter-co/pj-sdk-java): {@code /oauth/v2/token} e {@code /cobranca/v3/cobrancas}.
  *
@@ -91,6 +94,74 @@ public class InterCobrancaClient {
 				.uri("/cobranca/v3/cobrancas/{codigo}", codigoSolicitacao)
 				.retrieve()
 				.body(InterCobranca.class));
+	}
+
+	/**
+	 * {@code POST /cobranca/v3/cobrancas} (escopo {@code boleto-cobranca.write}): emite o boleto e devolve o
+	 * {@code codigoSolicitacao}. NÃO é idempotente — quem chama grava o estado antes e, numa falha incerta,
+	 * procura o boleto na listagem antes de emitir de novo.
+	 */
+	public String emitir(Long idCondominio, NovoBoleto boleto) {
+		exigirEmissaoHabilitada();
+		RespostaDeEmissao resposta = executar(idCondominio, cliente -> cliente.post()
+				.uri("/cobranca/v3/cobrancas")
+				.contentType(MediaType.APPLICATION_JSON)
+				.body(boleto)
+				.retrieve()
+				.body(RespostaDeEmissao.class));
+		if (resposta == null || resposta.codigoSolicitacao() == null || resposta.codigoSolicitacao().isBlank()) {
+			throw new InterApiException("O Banco Inter não devolveu o código do boleto emitido.");
+		}
+		return resposta.codigoSolicitacao();
+	}
+
+	/** {@code POST /cobranca/v3/cobrancas/{codigo}/cancelar} (escopo {@code boleto-cobranca.write}). */
+	public void cancelar(Long idCondominio, String codigoSolicitacao, String motivo) {
+		exigirEmissaoHabilitada();
+		executar(idCondominio, cliente -> cliente.post()
+				.uri("/cobranca/v3/cobrancas/{codigo}/cancelar", codigoSolicitacao)
+				.contentType(MediaType.APPLICATION_JSON)
+				.body(new Cancelamento(motivo))
+				.retrieve()
+				.toBodilessEntity());
+	}
+
+	private void exigirEmissaoHabilitada() {
+		if (!propriedades.emissaoDeBoletoHabilitada()) {
+			throw new IllegalStateException("Emissão de boletos desabilitada: nenhuma escrita no banco.");
+		}
+	}
+
+	/** Corpo do {@code POST /cobranca/v3/cobrancas}, nos nomes do Inter (SDK {@code BillingIssueRequest}). */
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	public record NovoBoleto(String seuNumero, BigDecimal valorNominal, String dataVencimento, Integer numDiasAgenda,
+			Pagador pagador, Multa multa, Mora mora, Mensagem mensagem) {
+	}
+
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	public record Pagador(String cpfCnpj, String tipoPessoa, String nome, String endereco, String numero,
+			String complemento, String bairro, String cidade, String uf, String cep, String email) {
+	}
+
+	/** {@code codigo}: NAOTEMMULTA, VALORFIXO ou PERCENTUAL. */
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	public record Multa(String codigo, BigDecimal taxa, BigDecimal valor) {
+	}
+
+	/** {@code codigo}: ISENTO, TAXAMENSAL, VALORDIA ou CONTROLEDOBANCO. */
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	public record Mora(String codigo, BigDecimal taxa, BigDecimal valor) {
+	}
+
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	public record Mensagem(String linha1, String linha2) {
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	private record RespostaDeEmissao(String codigoSolicitacao) {
+	}
+
+	private record Cancelamento(String motivoCancelamento) {
 	}
 
 	/**
@@ -172,7 +243,7 @@ public class InterCobrancaClient {
 			formulario.add("client_id", credencial.clientId());
 			formulario.add("client_secret", credencial.clientSecret());
 			formulario.add("grant_type", "client_credentials");
-			formulario.add("scope", propriedades.escoposDoToken());
+			formulario.add("scope", propriedades.escoposDoTokenCompletos());
 
 			RespostaDeToken resposta = cliente.post()
 					.uri("/oauth/v2/token")

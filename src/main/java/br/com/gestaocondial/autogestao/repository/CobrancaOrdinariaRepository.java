@@ -42,4 +42,14 @@ public interface CobrancaOrdinariaRepository
 
 	List<CobrancaOrdinaria> findByEtapaPixAutomaticoInOrderByIdAsc(Collection<EtapaPixAutomaticoEnum> etapas);
 
+	List<CobrancaOrdinaria> findByEtapaPixAutomaticoAndDataVencimentoGreaterThanEqualOrderByIdAsc(
+			EtapaPixAutomaticoEnum etapa, LocalDate vencimentoMinimo);
+
+	List<CobrancaOrdinaria> findByOrigemCobrancaAndEtapaPixAutomaticoInAndDataPagamentoIsNullOrderByIdAsc(
+			br.com.gestaocondial.autogestao.enumeration.OrigemCobrancaEnum origem,
+			Collection<EtapaPixAutomaticoEnum> etapas);
+
+	List<CobrancaOrdinaria> findByEtapaBoletoOrderByIdAsc(
+			br.com.gestaocondial.autogestao.enumeration.EtapaBoletoEnum etapa);
+
 }

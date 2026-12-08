@@ -8,6 +8,7 @@ import java.util.List;
 import org.mapstruct.Mapper;
 
 import br.com.gestaocondial.autogestao.dto.CobrancaOrdinariaDto;
+import br.com.gestaocondial.autogestao.enumeration.EtapaBoletoEnum;
 import br.com.gestaocondial.autogestao.enumeration.EtapaPixAutomaticoEnum;
 import br.com.gestaocondial.autogestao.enumeration.OrigemCobrancaEnum;
 import br.com.gestaocondial.autogestao.enumeration.SituacaoCobrancaEnum;
@@ -58,6 +59,15 @@ public interface CobrancaOrdinariaApiMapper {
 			EtapaPixAutomaticoEnum value) {
 		return value == null ? null
 				: br.com.gestaocondial.autogestao.api.model.CobrancaOrdinaria.EtapaPixAutomaticoEnum.valueOf(value.name());
+	}
+
+	default EtapaBoletoEnum map(br.com.gestaocondial.autogestao.api.model.CobrancaOrdinaria.EtapaBoletoEnum value) {
+		return value == null ? null : EtapaBoletoEnum.valueOf(value.name());
+	}
+
+	default br.com.gestaocondial.autogestao.api.model.CobrancaOrdinaria.EtapaBoletoEnum map(EtapaBoletoEnum value) {
+		return value == null ? null
+				: br.com.gestaocondial.autogestao.api.model.CobrancaOrdinaria.EtapaBoletoEnum.valueOf(value.name());
 	}
 
 	// `format: date-time` gera OffsetDateTime no modelo de wire; a entidade guarda LocalDateTime

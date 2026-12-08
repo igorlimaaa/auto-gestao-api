@@ -35,4 +35,14 @@ public class Endereco {
 	@Column(name = "ds_complemento")
 	private String complemento;
 
+	@Column(name = "ds_bairro", length = 100)
+	private String bairro;
+
+	@Column(name = "ds_cidade", length = 100)
+	private String cidade;
+
+	/** Sigla da UF, duas letras. */
+	@Column(name = "sg_uf", length = 2)
+	private String uf;
+
 }

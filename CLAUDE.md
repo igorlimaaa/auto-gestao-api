@@ -93,10 +93,11 @@ de `db/migration` porque o Flyway varre cada location **recursivamente** — uma
 `db/migration/dev` entra em todo profile, inclusive `test` e `prod`, por mais que só o dev a
 liste. Foi assim que o seed quebrou os testes em H2 com sintaxe Postgres-only.
 
-## Integração com o Banco Inter (somente leitura)
+## Integração com o Banco Inter
 
-As cobranças nascem no Inter (recorrência criada lá). Este serviço só **consulta** (`GET`; o único
-`POST` é o do token OAuth) e guarda o que precisa. Código em `banking/` (cliente) +
+Até 10/12/2026 os boletos nasciam no internet banking (recorrência criada lá) e este serviço só os
+**consultava**. Desde então o próprio sistema emite (ver "Emissão de boletos" abaixo) — a importação e a
+reconsulta continuam, e são elas que acompanham situação e pagamento de todo boleto. Código em `banking/` (cliente) +
 `impl/SincronizacaoBancariaImpl` + `job/SincronizadorDeCobrancasInterJob`.
 
 - **Uma conta Inter por condomínio.** Segredos em arquivos, nunca no banco nem na imagem:
@@ -112,7 +113,7 @@ As cobranças nascem no Inter (recorrência criada lá). Este serviço só **con
 - **Imutável vs. mutável**: PIX copia-e-cola, linha digitável, código de barras, nosso número,
   txid e `codigoSolicitacao` são gravados uma vez (V9) — a tela nunca consulta o banco para
   exibi-los. Situação, pagamento, valor e origem do recebimento são atualizados pelo job.
-- **O banco é a única origem das cobranças.** Não existe mais geração local: o job de hora em hora
+- **Importação e reconsulta**: o job de hora em hora
   (`SincronizadorDeCobrancasInterJob`) primeiro **importa** (uma listagem por condomínio, janela
   −30/+60 dias por vencimento: cria o registro e o vínculo com a unidade) e depois **reconsulta** uma
   a uma as em aberto (cobre as que já saíram da janela). Disparo manual:
@@ -128,8 +129,8 @@ As cobranças nascem no Inter (recorrência criada lá). Este serviço só **con
   dele.
 - **Desconto por unidade** (`tb_unidade.nr_percentual_desconto_taxa`, V10): marca explícita na
   unidade, não derivada de `Pessoa.isSindico`. **100 = isenta** (ex.: unidade do síndico): cobrança
-  que o banco emitir para ela é ignorada (vira pendência `UNIDADE_ISENTA`). Abaixo de 100 é só
-  informativo — o valor cobrado é o que o banco emite.
+  importada do banco para ela é ignorada (vira pendência `UNIDADE_ISENTA`). Na cobr do Pix e no boleto
+  emitido pelo sistema, o desconto é aplicado à taxa ordinária (isenta paga só as taxas extras).
 - **Boleto em PDF** (`GET /cobrancaOrdinaria/{id}/pdf`, `BoletoImpl`): busca no Inter **a cada clique**
   e não guarda nada. O Inter devolve JSON `{"pdf": base64}`; aqui sai decodificado, `application/pdf`
   inline, `no-store`. Só para cobrança vinda do banco e em aberto (409 nas demais). Quem abre
@@ -212,20 +213,37 @@ só foi testada com mocks).
   `PUT /pix/v2/cobr/{txid}`. txid = `GCPA` + id da unidade (15 dígitos) + `C` + `AAAAMM`, gravado antes
   do `PUT`: repetir nunca cria a segunda cobr do mês. Etapas (`EtapaPixAutomaticoEnum`): `AGENDANDO` →
   `AGUARDANDO_ACEITE` → `ATIVA` → `PAGA`; `FALHOU` (banco recusou criar, ou prazo passou) e `NAO_PAGA`
-  (cobr `REJEITADA`/`CANCELADA`/`EXPIRADA`) deixam a unidade em aberto **sem boleto de reserva** — log de
-  erro e aviso na tela para morador e gestão. Falha temporária no `PUT` é retomada na rodada seguinte com o
+  (cobr `REJEITADA`/`CANCELADA`/`EXPIRADA`) — log de
+  erro e aviso na tela — e o boleto do mês sai pela emissão (abaixo). Falha temporária no `PUT` é retomada na rodada seguinte com o
   mesmo txid. Competência que já tem boleto importado não é cobrada pelo Pix (seria em dobro), e boleto
   importado de competência já cobrada pelo Pix vira pendência `COMPETENCIA_DUPLICADA` (nunca sobrescreve).
-  **Taxas extras entram na cobr** (V18, `vl_taxas_extras_pix_automatico`): só com `Condominio.possuiTaxaExtra`;
+  **Taxas extras entram na cobr e no boleto** (`ValorDaCobrancaMensal`, `vl_taxas_extras`): só com `Condominio.possuiTaxaExtra`;
   cada `TaxaExtra` é o valor por unidade, em `numeroParcelas` parcelas (sem parcelas = única) cobradas em
   meses seguidos a partir do mês **seguinte** ao do cadastro (a última absorve o arredondamento); o desconto
-  da unidade vale só para a taxa ordinária. **Retentativa** (`POST /pix/v2/cobr/{txid}/retentativa/{data}`):
-  débito recusado com a cobr ainda `ATIVA` e código que não encerra a cobr (os 11 que o Bacen diz que
-  encerram ficam de fora) ganha nova tentativa no dia seguinte — até 3, datas distintas, até 7 dias corridos
-  do vencimento original (`nr_retentativas`/`dt_ultima_retentativa`, V18). O banco recusar a retentativa
-  (4xx) encerra as tentativas daquela cobr. A sincronização dos boletos ignora as cobranças `PIX_AUTOMATICO`.
+  da unidade vale só para a taxa ordinária (isenta paga as taxas extras). **Sem retentativa** depois do
+  vencimento: sem pagamento no dia, quem cobra é o boleto. A sincronização dos boletos ignora as cobranças `PIX_AUTOMATICO`.
   Trava otimista (`@Version`) na `tb_cobranca_ordinaria`. O recebedor vem de `agencia` (padrão `0001`) e
   `conta-corrente` no `credenciais.properties` do condomínio — sem `conta-corrente`, a cobr não é criada.
+- **Emissão de boletos pelo sistema** (`EmissaoDeBoletoImpl`, `EmissaoDeBoletosJob` de hora em hora, minuto
+  40; `POST /cobranca/v3/cobrancas`, escopo `boleto-cobranca.write`, V19). Flag
+  `banking.inter.emissao-boleto.habilitado` **desligada em todo profile**; mesma trava de ambiente do Pix, com
+  lista própria `banking.inter.emissao-boleto.unidades-liberadas` (vazia em produção impede a subida). Três
+  passos por rodada: (1) **Pix não pago**: cobrança `PIX_AUTOMATICO` sem pagamento depois de
+  `hora-limite-pix` (16:00, Brasília) do dia do vencimento — ou já `FALHOU`/`NAO_PAGA` — tem a cobr conferida
+  no Inter logo antes (paga: nada a emitir; consulta falhou: nada nesta rodada), cancelada se o banco deixar
+  (se não deixar, segue), e vira boleto com o mesmo vencimento (já passado: hoje); etapa do Pix
+  `SUBSTITUIDA_POR_BOLETO`, `origemCobranca = BOLETO`. O Pix Automático ainda confere essa cobr por 7 dias:
+  se liquidar, cancela o boleto em aberto e marca paga pelo Pix; pago pelos dois, só log de erro (devolução é
+  com a gestão). (2) **Retomar** `EMITINDO`. (3) **D-15** (`dias-antes-do-vencimento`): unidade ativa sem Pix
+  que cubra o mês (autorização `APROVADA` valendo no vencimento, Pix liberado, ainda ≥ D-2) recebe o boleto.
+  O `POST` **não é idempotente**: `etapaBoleto = EMITINDO` e `seuNumero` são gravados antes, e toda emissão
+  primeiro procura na listagem do banco um boleto com o mesmo `seuNumero` e vencimento. `seuNumero` =
+  `<número>-<MMAA>` (`1203-0127`, ≤ 15 caracteres; compatível com o padrão "número-ano" da importação).
+  Multa `PERCENTUAL` = `valorMulta`; mora `TAXAMENSAL` = `valorJuros` (% ao mês); sem valor, o boleto vai sem.
+  `numDiasAgenda` = `dias-agenda` (60). Pagador: o devedor do Pix, senão o primeiro morador da unidade com
+  CPF/CNPJ; endereço do morador se completo, senão o do condomínio com a unidade no complemento — o Inter
+  exige rua, CEP, **cidade e UF** (`tb_endereco.ds_cidade`/`sg_uf`, V19); sem eles a unidade fica sem boleto
+  (log). 4xx do banco → `etapaBoleto = FALHOU` (aviso na tela); falha temporária repete na rodada seguinte.
 - **Aumento da taxa**: o `valorMinimoRecebedor` não pode ser revisado no banco (o `PATCH /rec` do Bacen
   não aceita valor). A cobr do mês já sai com a taxa nova; a API sinaliza `taxaAcimaDoMinimo` para a tela
   avisar o morador a conferir o valor máximo que ele definiu no app do banco.

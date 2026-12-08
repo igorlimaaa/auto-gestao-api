@@ -18,6 +18,7 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 
+import br.com.gestaocondial.autogestao.enumeration.EtapaBoletoEnum;
 import br.com.gestaocondial.autogestao.enumeration.EtapaPixAutomaticoEnum;
 import br.com.gestaocondial.autogestao.enumeration.OrigemCobrancaEnum;
 
@@ -127,17 +128,18 @@ public class CobrancaOrdinaria {
 	@Column(name = "nr_tentativas_pix_automatico", nullable = false)
 	private int tentativasPixAutomatico;
 
-	/** Retentativas de débito já pedidas ao banco (no máximo 3). */
-	@Column(name = "nr_retentativas_pix_automatico", nullable = false)
-	private int retentativasPixAutomatico;
+	/** Emissão do boleto pelo sistema; nula para boleto importado do banco ou cobrança só por Pix. */
+	@Enumerated(EnumType.STRING)
+	@Column(name = "ds_etapa_boleto", length = 20)
+	private EtapaBoletoEnum etapaBoleto;
 
-	/** Data de liquidação pedida na última retentativa; a próxima tem que ser posterior. */
-	@Column(name = "dt_ultima_retentativa_pix_automatico")
-	private LocalDate dataUltimaRetentativaPixAutomatico;
+	/** Motivo da última falha na emissão do boleto. Nunca carrega corpo de resposta do banco. */
+	@Column(name = "ds_falha_boleto", length = 200)
+	private String falhaBoleto;
 
-	/** Quanto do valor da cobr veio das parcelas de taxas extras da competência. */
-	@Column(name = "vl_taxas_extras_pix_automatico")
-	private Double valorTaxasExtrasPixAutomatico;
+	/** Quanto do valor (cobr do Pix ou boleto emitido pelo sistema) veio das taxas extras da competência. */
+	@Column(name = "vl_taxas_extras")
+	private Double valorTaxasExtras;
 
 	/** Motivo da última falha ou do desfazimento. Nunca carrega corpo de resposta do banco. */
 	@Column(name = "ds_falha_pix_automatico", length = 200)

@@ -1724,6 +1724,17 @@ components:
           type: string
         complemento:
           type: string
+        bairro:
+          type: string
+          maxLength: 100
+        cidade:
+          type: string
+          maxLength: 100
+          description: Obrigatória para o sistema emitir boleto (pagador do Inter).
+        uf:
+          type: string
+          maxLength: 2
+          description: Sigla da UF (ex. PE). Obrigatória para o sistema emitir boleto.
     Pessoa:
       type: object
       properties:
@@ -1876,11 +1887,19 @@ components:
         etapaPixAutomatico:
           type: string
           readOnly: true
-          enum: [AGENDANDO, AGUARDANDO_ACEITE, ATIVA, PAGA, FALHOU, NAO_PAGA]
+          enum: [AGENDANDO, AGUARDANDO_ACEITE, ATIVA, PAGA, FALHOU, NAO_PAGA, SUBSTITUIDA_POR_BOLETO]
           description: >
-            Passo da cobrança pelo Pix Automático; ausente nas cobranças por boleto. FALHOU (o banco não
-            aceitou criar a cobrança) e NAO_PAGA (encerrada sem pagamento) deixam a unidade em aberto, sem
-            boleto de reserva: a gestão precisa combinar outra forma de pagamento.
+            Passo da cobrança pelo Pix Automático; ausente nas cobranças só por boleto. FALHOU (o banco não
+            aceitou criar a cobrança) e NAO_PAGA (encerrada sem pagamento) levam à emissão do boleto, se ela
+            estiver ligada; SUBSTITUIDA_POR_BOLETO: o Pix não foi pago até o vencimento e o mês passou a ser
+            cobrado por boleto (origemCobranca = BOLETO).
+        etapaBoleto:
+          type: string
+          readOnly: true
+          enum: [EMITINDO, EMITIDO, FALHOU]
+          description: >
+            Emissão do boleto pelo próprio sistema; ausente no boleto importado do banco. FALHOU: o banco
+            recusou a emissão e a unidade ficou sem boleto no mês.
     CobrancaBancoPendente:
       type: object
       description: Cobrança emitida no banco que não virou cobrança no sistema.

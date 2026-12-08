@@ -15,5 +15,8 @@ public class EnderecoDto {
 	private Long cep;
 	private String endereco;
 	private String complemento;
+	private String bairro;
+	private String cidade;
+	private String uf;
 
 }

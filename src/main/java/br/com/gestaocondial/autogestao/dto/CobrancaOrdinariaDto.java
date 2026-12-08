@@ -3,6 +3,7 @@ package br.com.gestaocondial.autogestao.dto;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
+import br.com.gestaocondial.autogestao.enumeration.EtapaBoletoEnum;
 import br.com.gestaocondial.autogestao.enumeration.EtapaPixAutomaticoEnum;
 import br.com.gestaocondial.autogestao.enumeration.OrigemCobrancaEnum;
 import br.com.gestaocondial.autogestao.enumeration.SituacaoCobrancaEnum;
@@ -41,6 +42,8 @@ public class CobrancaOrdinariaDto {
 
 	/** Passo da troca pelo Pix Automático; nulo quando a unidade não entrou nela. */
 	private EtapaPixAutomaticoEnum etapaPixAutomatico;
+
+	private EtapaBoletoEnum etapaBoleto;
 
 	/** Calculada pelo service a partir de {@code dataPagamento}/{@code dataVencimento}. */
 	private SituacaoCobrancaEnum situacao;

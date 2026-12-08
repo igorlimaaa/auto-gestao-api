@@ -371,7 +371,7 @@ class CobrancaPixAutomaticoImplTest {
 		assertTrue(enviada.getValue().infoAdicional().endsWith("+ taxa extra"));
 		CobrancaOrdinaria gerada = unica();
 		assertEquals(1000.0, gerada.getValor());
-		assertEquals(150.0, gerada.getValorTaxasExtrasPixAutomatico());
+		assertEquals(150.0, gerada.getValorTaxasExtras());
 	}
 
 	@Test
@@ -407,7 +407,7 @@ class CobrancaPixAutomaticoImplTest {
 		verify(pix).criarCobranca(anyLong(), anyString(), enviada.capture());
 		assertEquals(0, new BigDecimal("100.00").compareTo(enviada.getValue().valor()));
 		assertTrue(enviada.getValue().infoAdicional().startsWith("Taxa extra "), enviada.getValue().infoAdicional());
-		assertEquals(100.0, unica().getValorTaxasExtrasPixAutomatico());
+		assertEquals(100.0, unica().getValorTaxasExtras());
 	}
 
 	@Test
@@ -423,7 +423,7 @@ class CobrancaPixAutomaticoImplTest {
 		assertEquals(0, new BigDecimal("850.00").compareTo(enviada.getValue().valor()));
 		assertEquals("Taxa condominial " + vencimento.format(java.time.format.DateTimeFormatter.ofPattern("MM/yyyy")),
 				enviada.getValue().infoAdicional());
-		assertNull(unica().getValorTaxasExtrasPixAutomatico());
+		assertNull(unica().getValorTaxasExtras());
 	}
 
 	@Test
@@ -432,79 +432,11 @@ class CobrancaPixAutomaticoImplTest {
 		taxa.setValorTaxaExtra(100.0);
 		taxa.setNumeroParcelas(3);
 		taxa.setDataCadastro(data(LocalDate.of(2026, 12, 20)));
-		assertEquals(new BigDecimal("33.33"), CobrancaPixAutomaticoImpl.parcelaNaCompetencia(taxa, LocalDate.of(2027, 1, 1)));
-		assertEquals(new BigDecimal("33.33"), CobrancaPixAutomaticoImpl.parcelaNaCompetencia(taxa, LocalDate.of(2027, 2, 1)));
-		assertEquals(new BigDecimal("33.34"), CobrancaPixAutomaticoImpl.parcelaNaCompetencia(taxa, LocalDate.of(2027, 3, 1)));
-		assertEquals(0, BigDecimal.ZERO.compareTo(CobrancaPixAutomaticoImpl.parcelaNaCompetencia(taxa, LocalDate.of(2027, 4, 1))));
-		assertEquals(0, BigDecimal.ZERO.compareTo(CobrancaPixAutomaticoImpl.parcelaNaCompetencia(taxa, LocalDate.of(2026, 12, 1))));
-	}
-
-	// ------------------------------------------------------------------ retentativa
-
-	@Test
-	void debitoRecusadoPorSaldoGanhaRetentativaNoDiaSeguinte() {
-		String txid = cobrAtiva();
-		LocalDate hoje = LocalDate.now();
-		when(pix.consultarCobranca(anyLong(), eq(txid))).thenReturn(Optional.of(cobrComTentativas(txid,
-				tentativa(hoje.minusDays(1), "REJEITADA", "AM04"))));
-
-		servico.processar();
-
-		verify(pix).solicitarRetentativa(anyLong(), eq(txid), eq(hoje.plusDays(1)));
-		CobrancaOrdinaria cobranca = unica();
-		assertEquals(1, cobranca.getRetentativasPixAutomatico());
-		assertEquals(hoje.plusDays(1), cobranca.getDataUltimaRetentativaPixAutomatico());
-		assertEquals(EtapaPixAutomaticoEnum.ATIVA, cobranca.getEtapaPixAutomatico());
-		assertTrue(cobranca.getFalhaPixAutomatico().contains("(1/3)"), cobranca.getFalhaPixAutomatico());
-
-		// Com a nova tentativa agendada no banco, nada de pedir outra.
-		when(pix.consultarCobranca(anyLong(), eq(txid))).thenReturn(Optional.of(cobrComTentativas(txid,
-				tentativa(hoje.minusDays(1), "REJEITADA", "AM04"), tentativa(hoje.plusDays(1), "AGENDADA", null))));
-		servico.processar();
-		verify(pix, times(1)).solicitarRetentativa(anyLong(), anyString(), any());
-	}
-
-	@Test
-	void codigoQueEncerraACobrNaoERetentado() {
-		String txid = cobrAtiva();
-		when(pix.consultarCobranca(anyLong(), eq(txid))).thenReturn(Optional.of(cobrComTentativas(txid,
-				tentativa(LocalDate.now().minusDays(1), "REJEITADA", "MSUC"))));
-
-		servico.processar();
-
-		verify(pix, never()).solicitarRetentativa(anyLong(), anyString(), any());
-	}
-
-	@Test
-	void bancoRecusaARetentativaENaoSeInsisteACadaRodada() {
-		String txid = cobrAtiva();
-		when(pix.consultarCobranca(anyLong(), eq(txid))).thenReturn(Optional.of(cobrComTentativas(txid,
-				tentativa(LocalDate.now().minusDays(1), "REJEITADA", "AM04"))));
-		when(pix.solicitarRetentativa(anyLong(), anyString(), any()))
-				.thenThrow(new InterApiException("Política não permite retentativa.", null, 400));
-
-		servico.processar();
-		servico.processar();
-
-		verify(pix, times(1)).solicitarRetentativa(anyLong(), anyString(), any());
-		assertTrue(unica().getFalhaPixAutomatico().contains("recusou a retentativa"));
-	}
-
-	@Test
-	void politicaDeRetentativaTresVezesEmDatasDistintasAteSeteDias() {
-		LocalDate venc = LocalDate.of(2027, 1, 10);
-		// Primeira: amanhã.
-		assertEquals(LocalDate.of(2027, 1, 11),
-				CobrancaPixAutomaticoImpl.proximaRetentativa(venc, venc, venc, 0, null));
-		// Data distinta da última pedida, mesmo se a rodada for no mesmo dia.
-		assertEquals(LocalDate.of(2027, 1, 12),
-				CobrancaPixAutomaticoImpl.proximaRetentativa(venc, venc, venc, 1, LocalDate.of(2027, 1, 11)));
-		// Até D+7 do vencimento original, inclusive.
-		assertEquals(LocalDate.of(2027, 1, 17),
-				CobrancaPixAutomaticoImpl.proximaRetentativa(LocalDate.of(2027, 1, 16), venc, null, 2, null));
-		assertNull(CobrancaPixAutomaticoImpl.proximaRetentativa(LocalDate.of(2027, 1, 17), venc, null, 2, null));
-		// No máximo 3.
-		assertNull(CobrancaPixAutomaticoImpl.proximaRetentativa(venc, venc, venc, 3, LocalDate.of(2027, 1, 13)));
+		assertEquals(new BigDecimal("33.33"), ValorDaCobrancaMensal.parcelaNaCompetencia(taxa, LocalDate.of(2027, 1, 1)));
+		assertEquals(new BigDecimal("33.33"), ValorDaCobrancaMensal.parcelaNaCompetencia(taxa, LocalDate.of(2027, 2, 1)));
+		assertEquals(new BigDecimal("33.34"), ValorDaCobrancaMensal.parcelaNaCompetencia(taxa, LocalDate.of(2027, 3, 1)));
+		assertEquals(0, BigDecimal.ZERO.compareTo(ValorDaCobrancaMensal.parcelaNaCompetencia(taxa, LocalDate.of(2027, 4, 1))));
+		assertEquals(0, BigDecimal.ZERO.compareTo(ValorDaCobrancaMensal.parcelaNaCompetencia(taxa, LocalDate.of(2026, 12, 1))));
 	}
 
 	@Test
@@ -562,24 +494,6 @@ class CobrancaPixAutomaticoImplTest {
 
 	private static Date data(LocalDate dia) {
 		return Date.from(dia.atTime(12, 0).atZone(ZoneId.of("America/Sao_Paulo")).toInstant());
-	}
-
-	/** Cobr do mês já criada e aceita pelo banco do pagador. */
-	private String cobrAtiva() {
-		autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
-		when(pix.criarCobranca(anyLong(), anyString(), any())).thenAnswer(i -> cobr(i.getArgument(1), "ATIVA"));
-		servico.processar();
-		assertEquals(EtapaPixAutomaticoEnum.ATIVA, unica().getEtapaPixAutomatico());
-		return unica().getTxidPixAutomatico();
-	}
-
-	private static InterCobrancaRecorrente.Tentativa tentativa(LocalDate data, String status, String codigo) {
-		return new InterCobrancaRecorrente.Tentativa(data.toString(), "AGND", status, "E000",
-				codigo == null ? null : new InterCobrancaRecorrente.Rejeicao(codigo, "Recusada"));
-	}
-
-	private static InterCobrancaRecorrente cobrComTentativas(String txid, InterCobrancaRecorrente.Tentativa... tentativas) {
-		return new InterCobrancaRecorrente(txid, ID_REC, "ATIVA", List.of(tentativas));
 	}
 
 	private CobrancaOrdinaria unica() {

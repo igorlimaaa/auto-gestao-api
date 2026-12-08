@@ -1,5 +1,6 @@
 package br.com.gestaocondial.autogestao.banking;
 
+import java.time.LocalTime;
 import java.util.List;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -17,7 +18,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  */
 @ConfigurationProperties(prefix = "banking.inter")
 public record InterProperties(String urlBase, String diretorioCredenciais, String escopos,
-		@DefaultValue PixAutomatico pixAutomatico) {
+		@DefaultValue PixAutomatico pixAutomatico, @DefaultValue EmissaoBoleto emissaoBoleto) {
 
 	/** Escopos pedidos no token: os de sempre, mais os do Pix Automático se ele estiver ligado. */
 	public String escoposDoToken() {
@@ -26,6 +27,27 @@ public record InterProperties(String urlBase, String diretorioCredenciais, Strin
 			return escopos;
 		}
 		return escopos + " " + pixAutomatico.escopos().trim();
+	}
+
+	/** Escopos do token: os de leitura, mais os de escrita do Pix Automático e da emissão de boletos ligados. */
+	public String escoposDoTokenCompletos() {
+		String base = escoposDoToken();
+		if (!emissaoDeBoletoHabilitada() || emissaoBoleto.escopos() == null || emissaoBoleto.escopos().isBlank()) {
+			return base;
+		}
+		return base + " " + emissaoBoleto.escopos().trim();
+	}
+
+	public boolean emissaoDeBoletoHabilitada() {
+		return emissaoBoleto != null && emissaoBoleto.habilitado();
+	}
+
+	public List<String> unidadesLiberadasParaEmissaoDeBoleto() {
+		if (emissaoBoleto == null || emissaoBoleto.unidadesLiberadas() == null) {
+			return List.of();
+		}
+		return emissaoBoleto.unidadesLiberadas().stream().filter(item -> item != null && !item.isBlank())
+				.map(String::trim).toList();
 	}
 
 	public boolean pixAutomaticoHabilitado() {
@@ -55,6 +77,24 @@ public record InterProperties(String urlBase, String diretorioCredenciais, Strin
 	 *            {@code 1:1203}. Vazia por padrão.
 	 * @param diasAntesDoVencimento a partir de quando (D-n) a cobr do mês é criada; padrão 7.
 	 */
+	/**
+	 * Emissão dos boletos do mês pelo próprio sistema ({@code POST /cobranca/v3/cobrancas}): o internet
+	 * banking deixou de emitir. Desligada por padrão em todo profile.
+	 *
+	 * @param diasAntesDoVencimento quando o boleto de quem não tem Pix Automático é emitido (D-n); padrão 15.
+	 * @param horaLimitePix até que hora do dia do vencimento (horário de Brasília) a cobr do Pix Automático
+	 *            pode ser liquidada; depois disso, sem pagamento, sai o boleto. Padrão 16:00.
+	 * @param diasAgenda dias depois do vencimento em que o banco ainda aceita o pagamento
+	 *            ({@code numDiasAgenda}); padrão 60.
+	 * @param unidadesLiberadas fora do sandbox, as ÚNICAS unidades para as quais o sistema emite boleto
+	 *            ({@code [idCondominio:][bloco/]numero}). Vazia por padrão.
+	 */
+	public record EmissaoBoleto(@DefaultValue("false") boolean habilitado,
+			@DefaultValue("boleto-cobranca.write") String escopos, @DefaultValue("15") int diasAntesDoVencimento,
+			@DefaultValue("16:00") LocalTime horaLimitePix, @DefaultValue("60") int diasAgenda,
+			@DefaultValue List<String> unidadesLiberadas) {
+	}
+
 	public record PixAutomatico(@DefaultValue("false") boolean habilitado, String escopos,
 			@DefaultValue List<String> unidadesLiberadas, @DefaultValue("7") int diasAntesDoVencimento) {
 	}

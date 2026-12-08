@@ -121,17 +121,17 @@ class GuardaDeAmbienteInterTest {
 	void escoposDeEscritaSoEntramComAFlagLigada() {
 		String leitura = "boleto-cobranca.read extrato.read rec.read";
 		var desligado = new InterProperties(PRODUCAO, "x", leitura,
-				new InterProperties.PixAutomatico(false, "rec.write", List.of(), 7));
+				new InterProperties.PixAutomatico(false, "rec.write", List.of(), 7), null);
 		var ligado = new InterProperties(SANDBOX, "x", leitura,
-				new InterProperties.PixAutomatico(true, "rec.write", List.of(), 7));
+				new InterProperties.PixAutomatico(true, "rec.write", List.of(), 7), null);
 		assertEquals(leitura, desligado.escoposDoToken());
 		assertEquals(leitura + " rec.write", ligado.escoposDoToken());
-		assertEquals(leitura, new InterProperties(PRODUCAO, "x", leitura, null).escoposDoToken());
+		assertEquals(leitura, new InterProperties(PRODUCAO, "x", leitura, null, null).escoposDoToken());
 	}
 
 	private GuardaDeAmbienteInter guarda(String urlBase, boolean habilitado, List<String> liberadas) {
 		return new GuardaDeAmbienteInter(new InterProperties(urlBase, diretorio.toString(), "rec.read",
-				new InterProperties.PixAutomatico(habilitado, "rec.write", liberadas, 7)));
+				new InterProperties.PixAutomatico(habilitado, "rec.write", liberadas, 7), null));
 	}
 
 	private static Unidade unidade(Long idCondominio, String bloco, String numero) {

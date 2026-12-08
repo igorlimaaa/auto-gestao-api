@@ -157,23 +157,6 @@ public class InterPixAutomaticoClient {
 		return resposta;
 	}
 
-	/**
-	 * {@code POST /pix/v2/cobr/{txid}/retentativa/{data}} (escopo {@code cobr.write}): pede nova tentativa de
-	 * débito na data informada, que precisa ser futura. Só vale com a política {@code PERMITE_3R_7D} na
-	 * recorrência e sem outra tentativa em aberto.
-	 */
-	public InterCobrancaRecorrente solicitarRetentativa(Long idCondominio, String txid, LocalDate data) {
-		exigirHabilitado();
-		InterCobrancaRecorrente resposta = cliente.executar(idCondominio, c -> c.post()
-				.uri("/pix/v2/cobr/{txid}/retentativa/{data}", txid, data.toString())
-				.retrieve()
-				.body(InterCobrancaRecorrente.class));
-		if (resposta == null) {
-			throw new InterApiException("O Banco Inter não confirmou a retentativa da cobrança do Pix Automático.");
-		}
-		return resposta;
-	}
-
 	private void exigirHabilitado() {
 		if (!propriedades.pixAutomaticoHabilitado()) {
 			throw new IllegalStateException("Pix Automático desabilitado: nenhuma escrita no banco.");

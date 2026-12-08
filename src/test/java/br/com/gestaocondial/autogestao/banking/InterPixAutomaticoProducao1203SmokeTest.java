@@ -54,7 +54,7 @@ class InterPixAutomaticoProducao1203SmokeTest {
 	@Test
 	void executa() throws Exception {
 		InterProperties props = new InterProperties("https://" + HOST, System.getenv("INTER_PIX_1203_DIR"), ESCOPOS,
-				null);
+				null, null);
 		Long id = Long.valueOf(System.getenv().getOrDefault("INTER_PIX_1203_ID_CONDOMINIO", "1"));
 		credencial = new CredenciaisInterProvider(props).buscar(id).orElseThrow();
 		http = HttpClient.newBuilder().sslContext(InterSslContexts.criar(credencial))

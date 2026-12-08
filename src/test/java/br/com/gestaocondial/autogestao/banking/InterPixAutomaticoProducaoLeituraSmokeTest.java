@@ -46,7 +46,7 @@ class InterPixAutomaticoProducaoLeituraSmokeTest {
 	void sondaSoLeitura() throws Exception {
 		Long id = Long.valueOf(System.getenv().getOrDefault("INTER_PIX_PRODUCAO_ID", "1"));
 		InterProperties props = new InterProperties("https://" + HOST, System.getenv("INTER_PIX_PRODUCAO_LEITURA_DIR"),
-				"", null);
+				"", null, null);
 		credencial = new CredenciaisInterProvider(props).buscar(id).orElseThrow();
 		http = HttpClient.newBuilder().sslContext(InterSslContexts.criar(credencial))
 				.connectTimeout(Duration.ofSeconds(15)).build();
