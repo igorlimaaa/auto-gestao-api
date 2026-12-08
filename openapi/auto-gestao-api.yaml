@@ -1422,6 +1422,19 @@ components:
         podeCancelar:
           type: boolean
           description: Quem pede pode cancelar, e a autorização está ativa.
+        valorTaxaCondominialAtual:
+          type: number
+          format: double
+          readOnly: true
+          description: Taxa condominial cadastrada hoje no condomínio.
+        taxaAcimaDoMinimo:
+          type: boolean
+          readOnly: true
+          description: >
+            Autorização aprovada e a taxa atual do condomínio maior que o valor mínimo com que ela foi
+            feita (houve aumento depois da adesão). O valor mínimo não muda no banco — o morador que
+            definiu um valor máximo menor que a taxa nova precisa aumentá-lo no app do banco, senão o
+            banco dele recusa a cobrança do mês (e o boleto continua valendo).
     SaldoBancario:
       type: object
       required: [idCondominio, disponivel, bloqueado, consultadoEm]

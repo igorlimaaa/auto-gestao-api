@@ -11,9 +11,11 @@ import br.com.gestaocondial.autogestao.enumeration.SituacaoPixAutomaticoEnum;
  *
  * @param pixCopiaECola só enquanto a autorização aguarda o morador ({@code CRIADA})
  * @param podeCancelar quem pede pode cancelar (morador da unidade, síndico, administrador) e ela está ativa
+ * @param taxaAcimaDoMinimo aprovada, e a taxa do condomínio subiu acima do mínimo da autorização
  */
 public record AutorizacaoPixAutomaticoDto(Long id, Long idUnidade, String rotuloDaUnidade,
 		SituacaoPixAutomaticoEnum situacao, String pixCopiaECola, BigDecimal valorMinimoRecebedor,
-		LocalDate dataInicial, LocalDateTime dataCadastro, LocalDateTime dataAtualizacao, boolean podeCancelar) {
+		LocalDate dataInicial, LocalDateTime dataCadastro, LocalDateTime dataAtualizacao, boolean podeCancelar,
+		BigDecimal valorTaxaCondominialAtual, boolean taxaAcimaDoMinimo) {
 
 }

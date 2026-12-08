@@ -320,9 +320,26 @@ public class PixAutomaticoImpl implements PixAutomaticoService {
 		boolean podeCancelar = ativa && (alcance.amplo() || alcance.unidades().contains(a.getUnidade().getId())
 				|| moradorDaUnidade(alcance.email(), a.getUnidade()).isPresent());
 		String copiaECola = a.getSituacao() == SituacaoPixAutomaticoEnum.CRIADA ? a.getPixCopiaECola() : null;
+		BigDecimal taxaAtual = taxaCondominialAtual(a.getUnidade());
 		return new AutorizacaoPixAutomaticoDto(a.getId(), a.getUnidade().getId(), rotulo(a.getUnidade()),
 				a.getSituacao(), copiaECola, a.getValorMinimoRecebedor(), a.getDataInicial(), a.getDataCadastro(),
-				a.getDataAtualizacao(), podeCancelar);
+				a.getDataAtualizacao(), podeCancelar, taxaAtual, taxaAcimaDoMinimo(a, taxaAtual));
+	}
+
+	/**
+	 * Aumento da taxa depois da adesão: o mínimo gravado no banco não muda (o Bacen não deixa revisar o
+	 * valor da recorrência), e a cobrança do mês já sai com o valor novo. O risco é o valor máximo que o
+	 * morador pode ter definido no app do banco dele — este sinal faz a tela avisá-lo.
+	 */
+	static boolean taxaAcimaDoMinimo(AutorizacaoPixAutomatico a, BigDecimal taxaAtual) {
+		return a.getSituacao() == SituacaoPixAutomaticoEnum.APROVADA && taxaAtual != null
+				&& a.getValorMinimoRecebedor() != null && taxaAtual.compareTo(a.getValorMinimoRecebedor()) > 0;
+	}
+
+	private static BigDecimal taxaCondominialAtual(Unidade unidade) {
+		Double taxa = unidade.getCondominio() == null ? null : unidade.getCondominio().getValorTaxaCondominial();
+		return taxa == null || taxa <= 0 ? null
+				: BigDecimal.valueOf(taxa).setScale(2, java.math.RoundingMode.HALF_UP);
 	}
 
 }

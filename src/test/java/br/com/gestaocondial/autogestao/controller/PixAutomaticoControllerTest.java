@@ -230,6 +230,27 @@ class PixAutomaticoControllerTest {
 		verify(pix, never()).criarLocation(any());
 	}
 
+	@Test
+	void aumentoDaTaxaDepoisDaAdesaoAprovadaAparaceParaOMoradorEParaAGestao() throws Exception {
+		mockMvc.perform(post(url(unidade101)).with(morador("morador101@teste.com"))).andExpect(status().isOk());
+		var autorizacao = autorizacaoRepository.findFirstByUnidadeIdOrderByIdDesc(unidade101.getId()).orElseThrow();
+		autorizacao.setSituacao(SituacaoPixAutomaticoEnum.APROVADA);
+		autorizacaoRepository.save(autorizacao);
+
+		mockMvc.perform(get(url(unidade101)).with(morador("morador101@teste.com")))
+				.andExpect(jsonPath("$.taxaAcimaDoMinimo").value(false));
+
+		// Assembleia aprova 1000 → 1100: o mínimo da autorização fica, o aviso acende.
+		condominio.setValorTaxaCondominial(1100.0);
+		condominioRepository.save(condominio);
+		mockMvc.perform(get(url(unidade101)).with(morador("morador101@teste.com")))
+				.andExpect(jsonPath("$.valorMinimoRecebedor").value(1000.0))
+				.andExpect(jsonPath("$.valorTaxaCondominialAtual").value(1100.0))
+				.andExpect(jsonPath("$.taxaAcimaDoMinimo").value(true));
+		mockMvc.perform(get("/pix-automatico").with(sindico(condominio.getId())))
+				.andExpect(jsonPath("$[0].taxaAcimaDoMinimo").value(true));
+	}
+
 	// ------------------------------------------------------------------ ver, listar, cancelar
 
 	@Test
