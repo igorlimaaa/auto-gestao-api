@@ -193,8 +193,9 @@ aprovada, a cobrança do mês (`cobr`) no lugar do boleto. Resultados reais em
   `COBRANCA_LER`.
 - **Recorrência**: `vinculo.contrato` = `COND<id>[-B<bloco>]-UN<numero>`, `vinculo.objeto` = "Taxa
   condominial <unidade>" (o Inter limita ambos a **35 caracteres**); mensal, valor **variável** com
-  `valorMinimoRecebedor` = valor da última cobrança da unidade (sem cobrança de referência, 409);
-  `dataInicial` = dia do vencimento de referência no primeiro mês com mais de 10 dias de folga;
+  `valorMinimoRecebedor` = **taxa condominial cadastrada no condomínio** (`Condominio.valorTaxaCondominial`;
+  sem ela, 409 "taxa condominial"); a última cobrança da unidade só dá o dia do vencimento (sem ela,
+  409); `dataInicial` = dia do vencimento de referência no primeiro mês com mais de 10 dias de folga;
   `PERMITE_3R_7D`.
 - **Acompanhamento** (`AcompanhamentoPixAutomaticoJob`, a cada 30 min, só com a flag ligada):
   reconsulta `CRIADA`/`APROVADA` e atualiza a situação (aprovação, recusa, expiração, cancelamento

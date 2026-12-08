@@ -147,7 +147,7 @@ class PixAutomaticoControllerTest {
 				.andExpect(header().string("Cache-Control", containsString("no-store")))
 				.andExpect(jsonPath("$.situacao").value("CRIADA"))
 				.andExpect(jsonPath("$.pixCopiaECola").value(COPIA_E_COLA))
-				.andExpect(jsonPath("$.valorMinimoRecebedor").value(850.0))
+				.andExpect(jsonPath("$.valorMinimoRecebedor").value(1000.0))
 				.andExpect(jsonPath("$.podeCancelar").value(true));
 
 		ArgumentCaptor<NovaRecorrencia> enviada = ArgumentCaptor.forClass(NovaRecorrencia.class);
@@ -157,7 +157,8 @@ class PixAutomaticoControllerTest {
 		assertEquals("12345678909", rec.cpfDevedor());
 		assertEquals("COND" + condominio.getId() + "-UN101", rec.contrato());
 		assertEquals("Taxa condominial 101", rec.objeto());
-		assertEquals(0, new BigDecimal("850.00").compareTo(rec.valorMinimoRecebedor()));
+		// A taxa do condomínio (1000), não o valor da última cobrança da unidade (850).
+		assertEquals(0, new BigDecimal("1000.00").compareTo(rec.valorMinimoRecebedor()));
 		assertEquals(true, rec.dataInicial().isAfter(LocalDate.now().plusDays(10)));
 		assertEquals(10, rec.dataInicial().getDayOfMonth());
 	}
@@ -216,6 +217,16 @@ class PixAutomaticoControllerTest {
 		cobrancaRepository.deleteAll();
 		mockMvc.perform(post(url(unidade101)).with(morador("morador101@teste.com")))
 				.andExpect(status().isConflict());
+		verify(pix, never()).criarLocation(any());
+	}
+
+	@Test
+	void condominioSemTaxaCadastradaNaoAtiva() throws Exception {
+		condominio.setValorTaxaCondominial(null);
+		condominioRepository.save(condominio);
+		mockMvc.perform(post(url(unidade101)).with(morador("morador101@teste.com")))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.erros[0].mensagem", containsString("taxa condominial")));
 		verify(pix, never()).criarLocation(any());
 	}
 
@@ -325,6 +336,7 @@ class PixAutomaticoControllerTest {
 		Condominio novo = new Condominio();
 		novo.setEndereco(enderecoRepository.save(new Endereco()));
 		novo.setPossuiTaxaExtra(false);
+		novo.setValorTaxaCondominial(1000.0);
 		return condominioRepository.save(novo);
 	}
 

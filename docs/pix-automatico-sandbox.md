@@ -103,3 +103,12 @@ Observações:
   O `GET` seguinte traz `encerramento.cancelamento{solicitante: USUARIO_RECEBEDOR, descricao}` e o
   histórico em `atualizacao[]` (o PATCH devolve em ordem cronológica; o GET, do mais recente para o
   mais antigo). O `dadosQR` continua vindo após o cancelamento.
+
+## Teste ponta a ponta pela tela (1203, produção, 2026-12-08)
+
+Rodando local (`dev,pix-producao-local`, job da cobrança mensal desligado), logado como a moradora da
+1203 com um usuário de teste só do banco local: "Ativar Pix Automático" criou a recorrência
+`RR0041696820261208HCthpN7eCv0` (CRIADA, mínimo R$ 1.000,00, primeiro débito 10/01/2027) e a tela mostrou
+QR e copia-e-cola. O dono leu o QR no app do banco sem aprovar. "Cancelar Pix Automático" pela tela
+cancelou no Inter: `GET /pix/v2/rec` devolveu `CANCELADA`, solicitante `USUARIO_RECEBEDOR`. Nenhuma cobr
+criada, nenhum boleto cancelado. Depois do teste, o valor mínimo passou a vir da taxa do condomínio.

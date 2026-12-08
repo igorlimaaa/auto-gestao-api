@@ -24,6 +24,7 @@ import br.com.gestaocondial.autogestao.config.AlcanceDoPerfil.Alcance;
 import br.com.gestaocondial.autogestao.config.EscopoDoCondominio;
 import br.com.gestaocondial.autogestao.domain.AutorizacaoPixAutomatico;
 import br.com.gestaocondial.autogestao.domain.CobrancaOrdinaria;
+import br.com.gestaocondial.autogestao.domain.Condominio;
 import br.com.gestaocondial.autogestao.domain.Pessoa;
 import br.com.gestaocondial.autogestao.domain.Unidade;
 import br.com.gestaocondial.autogestao.dto.AutorizacaoPixAutomaticoDto;
@@ -35,6 +36,7 @@ import br.com.gestaocondial.autogestao.exception.PixAutomaticoIndisponivelExcept
 import br.com.gestaocondial.autogestao.exception.UnidadeNaoEncontradaException;
 import br.com.gestaocondial.autogestao.repository.AutorizacaoPixAutomaticoRepository;
 import br.com.gestaocondial.autogestao.repository.CobrancaOrdinariaRepository;
+import br.com.gestaocondial.autogestao.repository.CondominioRepository;
 import br.com.gestaocondial.autogestao.repository.PessoaRepository;
 import br.com.gestaocondial.autogestao.repository.UnidadeRepository;
 import br.com.gestaocondial.autogestao.service.PixAutomaticoService;
@@ -69,6 +71,8 @@ public class PixAutomaticoImpl implements PixAutomaticoService {
 	private final PessoaRepository pessoaRepository;
 
 	private final CobrancaOrdinariaRepository cobrancaRepository;
+
+	private final CondominioRepository condominioRepository;
 
 	private final InterPixAutomaticoClient pixAutomatico;
 
@@ -117,8 +121,15 @@ public class PixAutomaticoImpl implements PixAutomaticoService {
 				return paraDto(vigente, alcance);
 			}
 
+			// Valor mínimo = a taxa condominial cadastrada no condomínio (decisão do dono, 2026-12-08). A
+			// cobrança de referência só dá o dia do vencimento.
+			Double taxaCondominial = condominioRepository.findById(idCondominio)
+					.map(Condominio::getValorTaxaCondominial)
+					.filter(v -> v > 0)
+					.orElseThrow(() -> new PixAutomaticoIndisponivelException(
+							"O condomínio ainda não tem a taxa condominial cadastrada. Fale com o síndico."));
 			CobrancaOrdinaria referencia = cobrancaRepository.findFirstByUnidadeIdOrderByDataVencimentoDesc(idUnidade)
-					.filter(c -> c.getValor() != null && c.getValor() > 0)
+					.filter(c -> c.getDataVencimento() != null)
 					.orElseThrow(() -> new PixAutomaticoIndisponivelException(
 							"A unidade ainda não tem cobrança da taxa para servir de referência ao Pix Automático."));
 
@@ -127,7 +138,7 @@ public class PixAutomaticoImpl implements PixAutomaticoService {
 				autorizacao.setUnidade(unidade);
 				autorizacao.setDevedor(devedor);
 				autorizacao.setContrato(contrato(unidade));
-				autorizacao.setValorMinimoRecebedor(BigDecimal.valueOf(referencia.getValor()).setScale(2,
+				autorizacao.setValorMinimoRecebedor(BigDecimal.valueOf(taxaCondominial).setScale(2,
 						java.math.RoundingMode.HALF_UP));
 				autorizacao.setDataInicial(dataInicial(referencia.getDataVencimento(), LocalDate.now()));
 				autorizacao.setSituacao(SituacaoPixAutomaticoEnum.PENDENTE);
