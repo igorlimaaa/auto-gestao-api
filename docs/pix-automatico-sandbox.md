@@ -45,3 +45,25 @@ respostas ou o que o sandbox simula (ex.: aprovação pelo pagador).
 1. Confirmar com o Inter (portal do desenvolvedor / suporte de integração) se o sandbox exige
    cadastro de IP e, se sim, liberar o IP acima (ou o da máquina que for rodar a sondagem).
 2. Rodar o comando acima de novo e preencher esta seção com status/formatos de cada etapa.
+
+## Produção — sondagem SOMENTE LEITURA (2026-12-08, ~17:50 UTC)
+
+Com o sandbox inacessível, o dono autorizou testar em produção **apenas com os dados do apartamento
+1203**. Antes de qualquer escrita, rodei só token + `GET` (nenhum dado de pagador impresso):
+
+```
+INTER_PIX_PRODUCAO_LEITURA_DIR=./credenciais-inter ./mvnw test -Dtest=InterPixAutomaticoProducaoLeituraSmokeTest
+```
+
+| Chamada | HTTP | Observação |
+|---|---|---|
+| `POST /oauth/v2/token` com os 10 escopos | 200 | **todos concedidos**: `rec.*`, `cobr.*`, `payloadlocationrec.*`, `solicrec.*`, `webhook.*` |
+| `GET /pix/v2/rec?inicio&fim` | 200 | lista vazia; campos `parametros{inicio,fim,paginacao{paginaAtual,itensPorPagina,quantidadeDePaginas,quantidadeTotalDeItens}}`, `recs[]` |
+| `GET /pix/v2/cobr?inicio&fim` | 200 | lista vazia; `cobsr[]`, `parametros`, `recebedor` |
+| `GET /pix/v2/locrec?inicio&fim` | 200 | lista vazia; `loc[]`, `parametros` |
+| `GET /pix/v2/solicrec?inicio&fim` | 405 | listagem de solicitações não existe (só por id, presumivelmente) |
+| `GET /pix/v2/webhookrec` | 401 | escopo/rota de webhook de recorrência a confirmar |
+
+Conclusão: a aplicação de produção do Inter já tem os escopos de escrita do Pix Automático e os
+endpoints `/pix/v2/rec`, `/pix/v2/cobr` e `/pix/v2/locrec` respondem no padrão Bacen. Nenhuma
+escrita foi feita em produção.
