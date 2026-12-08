@@ -35,3 +35,6 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Credenciais do Banco Inter de HOMOLOGAÇÃO (sandbox) ###
+credenciais-inter-hml/

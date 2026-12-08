@@ -171,7 +171,7 @@ public class InterCobrancaClient {
 			formulario.add("client_id", credencial.clientId());
 			formulario.add("client_secret", credencial.clientSecret());
 			formulario.add("grant_type", "client_credentials");
-			formulario.add("scope", propriedades.escopos());
+			formulario.add("scope", propriedades.escoposDoToken());
 
 			RespostaDeToken resposta = cliente.post()
 					.uri("/oauth/v2/token")

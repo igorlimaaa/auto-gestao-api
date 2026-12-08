@@ -166,6 +166,27 @@ As cobranças nascem no Inter (recorrência criada lá). Este serviço só **con
   Inter real: os cinco campos (`disponivel`, três bloqueios, `limite`) chegam.
 - **Smoke test real** (opt-in): `INTER_SMOKE_DIR=<pasta> ./mvnw test -Dtest=InterCobrancaClientSmokeTest`.
 
+## Pix Automático (Jornada 2) — só homologação
+
+Primeira integração de **escrita** com o Inter (recorrência, location, cobrança recorrente). Em
+homologação; nada disso liga em produção.
+
+- **Flag** `banking.inter.pix-automatico.habilitado` (`InterProperties.pixAutomatico`): `false` no
+  `application.properties`, `true` só no profile `hml` (`application-hml.properties`: url-base do
+  sandbox, `./credenciais-inter-hml`). Rodar: `-Dspring-boot.run.profiles=dev,hml`.
+- **Escopos de escrita** (`banking.inter.pix-automatico.escopos`) só entram no token com a flag
+  ligada (`InterProperties.escoposDoToken()`); os de leitura continuam em `banking.inter.escopos`.
+- **`GuardaDeAmbienteInter`** (fail-fast na subida): com a flag ligada, a aplicação não sobe se o
+  host da url-base não for exatamente `cdpj-sandbox.partners.uatinter.co` (https) ou se algum
+  `*.crt` em `diretorio-credenciais` não tiver emissor contendo "UAT Partners CDPJ". Com a flag
+  desligada não verifica nada. Testes em `GuardaDeAmbienteInterTest` (certificados de fixture
+  autoassinados em `src/test/resources/inter/guarda`).
+- **Credenciais HML**: `credenciais-inter-hml/<id>/` (no `.gitignore`), mesmo layout das de prod.
+  Nunca misturar com as de produção.
+- **Sondagem** (opt-in): `INTER_PIX_SANDBOX_DIR=./credenciais-inter-hml ./mvnw test
+  -Dtest=InterPixAutomaticoSandboxSmokeTest` — confere o host antes de cada chamada. Resultados em
+  `docs/pix-automatico-sandbox.md`.
+
 ## Segurança
 
 Todo endpoint de domínio exige um JWT de acesso válido emitido pelo
