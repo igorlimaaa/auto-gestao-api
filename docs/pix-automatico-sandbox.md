@@ -121,3 +121,10 @@ mínimo R$ 850,00 (taxa do condomínio), `dataInicial` 10/01/2027. O dono aprovo
 `AcompanhamentoPixAutomaticoJob` atualizou o registro local para `APROVADA` às 16:00 (BRT). O job da
 cobrança mensal ficou desligado (`cron-cobranca=-`): nenhuma cobr criada, nenhum boleto cancelado. A
 autorização continua ativa para o teste da troca do boleto de janeiro, que depende de nova autorização.
+
+**Cancelada em 2026-12-08, 22:18 UTC**, com autorização do dono: ela só existia no banco local (condomínio 1),
+não no de produção (condomínio 3). `PATCH /pix/v2/rec/{idRec}` `CANCELADA` → 200 pelo smoke test da 1203.
+O `GET` logo em seguida ainda trouxe `status=APROVADA` no topo, com `CANCELADA` já em `atualizacao` e
+`encerramento.cancelamento{solicitante: USUARIO_RECEBEDOR}`; segundos depois, o `GET` já devolvia
+`CANCELADA`. Nenhuma cobr foi criada. O registro local foi marcado `CANCELADA`. A adesão real deve ser
+refeita pela tela de produção.
