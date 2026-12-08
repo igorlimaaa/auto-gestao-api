@@ -169,8 +169,8 @@ As cobranças nascem no Inter (recorrência criada lá). Este serviço só **con
 ## Pix Automático (Jornada 2)
 
 Primeira integração de **escrita** com o Inter: location + recorrência (adesão) e, com a recorrência
-aprovada, a cobrança do mês (`cobr`) no lugar do boleto. Resultados reais em
-`docs/pix-automatico-sandbox.md` (a `cobr` e o cancelamento de boleto ainda só foram testados com mocks).
+aprovada, a cobrança do mês (`cobr`). Resultados reais em `docs/pix-automatico-sandbox.md` (a `cobr` ainda
+só foi testada com mocks).
 
 - **Flag** `banking.inter.pix-automatico.habilitado`: `false` em todo profile. Ligam: `hml`
   (sandbox, `./credenciais-inter-hml`) e `pix-producao-local` (produção, **só na máquina local**, só a
@@ -200,22 +200,27 @@ aprovada, a cobrança do mês (`cobr`) no lugar do boleto. Resultados reais em
 - **Acompanhamento** (`AcompanhamentoPixAutomaticoJob`, a cada 30 min, só com a flag ligada):
   reconsulta `CRIADA`/`APROVADA` e atualiza a situação (aprovação, recusa, expiração, cancelamento
   pelo pagador). Webhook fica para depois.
-- **Cobrança do mês** (`CobrancaPixAutomaticoImpl`, `CobrancaPixAutomaticoJob` de hora em hora, minuto
-  20, V17): para unidade com autorização `APROVADA`, o boleto importado que vence entre D-n
-  (`banking.inter.pix-automatico.dias-antes-do-vencimento`, padrão 7) e D-2 vira uma `cobr`
-  (`PUT /pix/v2/cobr/{txid}`) com o mesmo valor e vencimento. **O registro é o mesmo** da competência
-  (nada duplica na tela): muda `origemCobranca` para `PIX_AUTOMATICO` quando o boleto é cancelado.
-  Etapas (`EtapaPixAutomaticoEnum`, gravadas antes de cada chamada, retomadas na rodada seguinte):
-  `AGENDANDO` → `AGUARDANDO_ACEITE` → `CANCELANDO_BOLETO` → `ATIVA` → `PAGA`. **O boleto só é cancelado
-  com a cobr `ATIVA`** (`POST /cobranca/v3/cobrancas/{codigo}/cancelar`, escopo `boleto-cobranca.write`,
-  como no SDK), e só depois de conferir que não foi pago. Cobr não aceita, ou boleto que não cancela,
-  até a véspera do vencimento → a cobr é cancelada (`DESFEITA`) e o boleto vale. Banco recusa a cobr →
-  `FALHOU`, boleto vale. Cobr sem pagamento depois da troca → `NAO_PAGA` (log de erro; o síndico emite
-  outro boleto). txid = `GCPA` + id da unidade (15 dígitos) + `C` + `AAAAMM`: repetir o `PUT` nunca cria
-  a segunda cobr do mês. A sincronização dos boletos ignora as cobranças `PIX_AUTOMATICO`, e a API
-  esconde linha digitável/Pix/PDF delas. Trava otimista (`@Version`) na `tb_cobranca_ordinaria`, que os
-  dois jobs gravam. O recebedor vem de `agencia` (padrão `0001`) e `conta-corrente` no
-  `credenciais.properties` do condomínio — sem `conta-corrente`, a cobr não é criada.
+- **Cobrança do mês, sem boleto** (`CobrancaPixAutomaticoImpl`, `CobrancaPixAutomaticoJob` de hora em hora,
+  minuto 20; `cron-cobranca=-` desliga — e o profile `pix-producao-local` vem desligado). Os boletos
+  recorrentes do condomínio no Inter só foram emitidos até 10/12/2026; depois disso a cobrança do mês
+  nasce aqui. Para unidade liberada com autorização `APROVADA`, quando o vencimento do mês
+  (`Condominio.diaVencimentoTaxaOrdinaria`; sem ele, o dia do `dataInicial` da autorização; dia 31 vira o
+  último dia em mês curto) entra na janela D-n (`dias-antes-do-vencimento`, padrão 7) até D-2, grava a
+  cobrança da competência em `tb_cobranca_ordinaria` (`origemCobranca = PIX_AUTOMATICO`, sem
+  `codigoSolicitacao`; valor = `valorTaxaCondominial` com o desconto da unidade; isenta não gera) e faz o
+  `PUT /pix/v2/cobr/{txid}`. txid = `GCPA` + id da unidade (15 dígitos) + `C` + `AAAAMM`, gravado antes
+  do `PUT`: repetir nunca cria a segunda cobr do mês. Etapas (`EtapaPixAutomaticoEnum`): `AGENDANDO` →
+  `AGUARDANDO_ACEITE` → `ATIVA` → `PAGA`; `FALHOU` (banco recusou criar, ou prazo passou) e `NAO_PAGA`
+  (cobr `REJEITADA`/`CANCELADA`/`EXPIRADA`) deixam a unidade em aberto **sem boleto de reserva** — log de
+  erro e aviso na tela para morador e gestão. Falha temporária no `PUT` é retomada na rodada seguinte com o
+  mesmo txid. Competência que já tem boleto importado não é cobrada pelo Pix (seria em dobro), e boleto
+  importado de competência já cobrada pelo Pix vira pendência `COMPETENCIA_DUPLICADA` (nunca sobrescreve).
+  Taxas extras **não** entram na cobr. A sincronização dos boletos ignora as cobranças `PIX_AUTOMATICO`.
+  Trava otimista (`@Version`) na `tb_cobranca_ordinaria`. O recebedor vem de `agencia` (padrão `0001`) e
+  `conta-corrente` no `credenciais.properties` do condomínio — sem `conta-corrente`, a cobr não é criada.
+- **Aumento da taxa**: o `valorMinimoRecebedor` não pode ser revisado no banco (o `PATCH /rec` do Bacen
+  não aceita valor). A cobr do mês já sai com a taxa nova; a API sinaliza `taxaAcimaDoMinimo` para a tela
+  avisar o morador a conferir o valor máximo que ele definiu no app do banco.
 - **Credenciais HML**: `credenciais-inter-hml/<id>/` (no `.gitignore`). Nunca misturar com as de prod.
 - **Testes reais (opt-in)**: sandbox `INTER_PIX_SANDBOX_DIR`; produção só leitura
   `INTER_PIX_PRODUCAO_LEITURA_DIR`; produção escrita só 1203 `INTER_PIX_1203_DIR` (hash do CPF

@@ -157,20 +157,6 @@ public class InterPixAutomaticoClient {
 		return resposta;
 	}
 
-	/**
-	 * {@code POST /cobranca/v3/cobrancas/{codigoSolicitacao}/cancelar} (escopo {@code boleto-cobranca.write},
-	 * como no SDK inter-co/pj-sdk-java). Irreversível: só é chamado depois que a cobr foi aceita.
-	 */
-	public void cancelarBoleto(Long idCondominio, String codigoSolicitacao, String motivo) {
-		exigirHabilitado();
-		cliente.executar(idCondominio, c -> c.post()
-				.uri("/cobranca/v3/cobrancas/{codigo}/cancelar", codigoSolicitacao)
-				.contentType(MediaType.APPLICATION_JSON)
-				.body(new CancelamentoDeBoleto(motivo))
-				.retrieve()
-				.toBodilessEntity());
-	}
-
 	private void exigirHabilitado() {
 		if (!propriedades.pixAutomaticoHabilitado()) {
 			throw new IllegalStateException("Pix Automático desabilitado: nenhuma escrita no banco.");
@@ -231,9 +217,6 @@ public class InterPixAutomaticoClient {
 	}
 
 	record Recebedor(String agencia, String conta, String tipoConta) {
-	}
-
-	record CancelamentoDeBoleto(String motivoCancelamento) {
 	}
 
 }

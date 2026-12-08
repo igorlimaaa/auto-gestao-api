@@ -121,17 +121,16 @@ public class PixAutomaticoImpl implements PixAutomaticoService {
 				return paraDto(vigente, alcance);
 			}
 
-			// Valor mínimo = a taxa condominial cadastrada no condomínio (decisão do dono, 2026-12-08). A
-			// cobrança de referência só dá o dia do vencimento.
-			Double taxaCondominial = condominioRepository.findById(idCondominio)
-					.map(Condominio::getValorTaxaCondominial)
+			// Valor mínimo = a taxa condominial cadastrada no condomínio (decisão do dono, 2026-12-08). O dia
+			// do vencimento vem do condomínio; sem ele, da última cobrança da unidade.
+			Condominio condominio = condominioRepository.findById(idCondominio).orElseThrow();
+			Double taxaCondominial = java.util.Optional.ofNullable(condominio.getValorTaxaCondominial())
 					.filter(v -> v > 0)
 					.orElseThrow(() -> new PixAutomaticoIndisponivelException(
 							"O condomínio ainda não tem a taxa condominial cadastrada. Fale com o síndico."));
-			CobrancaOrdinaria referencia = cobrancaRepository.findFirstByUnidadeIdOrderByDataVencimentoDesc(idUnidade)
-					.filter(c -> c.getDataVencimento() != null)
+			LocalDate vencimentoDeReferencia = vencimentoDeReferencia(condominio, idUnidade)
 					.orElseThrow(() -> new PixAutomaticoIndisponivelException(
-							"A unidade ainda não tem cobrança da taxa para servir de referência ao Pix Automático."));
+							"O condomínio ainda não tem o dia de vencimento da taxa cadastrado. Fale com o síndico."));
 
 			AutorizacaoPixAutomatico autorizacao = vigente != null ? vigente : new AutorizacaoPixAutomatico();
 			if (vigente == null) {
@@ -140,7 +139,7 @@ public class PixAutomaticoImpl implements PixAutomaticoService {
 				autorizacao.setContrato(contrato(unidade));
 				autorizacao.setValorMinimoRecebedor(BigDecimal.valueOf(taxaCondominial).setScale(2,
 						java.math.RoundingMode.HALF_UP));
-				autorizacao.setDataInicial(dataInicial(referencia.getDataVencimento(), LocalDate.now()));
+				autorizacao.setDataInicial(dataInicial(vencimentoDeReferencia, LocalDate.now()));
 				autorizacao.setSituacao(SituacaoPixAutomaticoEnum.PENDENTE);
 			}
 
@@ -261,6 +260,17 @@ public class PixAutomaticoImpl implements PixAutomaticoService {
 				+ numero;
 		return contrato.length() <= InterPixAutomaticoClient.TAMANHO_MAXIMO_DE_TEXTO ? contrato
 				: contrato.substring(0, InterPixAutomaticoClient.TAMANHO_MAXIMO_DE_TEXTO);
+	}
+
+	/** Um vencimento qualquer no dia certo: o dia cadastrado no condomínio, ou o da última cobrança da unidade. */
+	private java.util.Optional<LocalDate> vencimentoDeReferencia(Condominio condominio, Long idUnidade) {
+		Integer dia = condominio.getDiaVencimentoTaxaOrdinaria();
+		if (dia != null && dia >= 1 && dia <= 31) {
+			LocalDate mes = LocalDate.now().withDayOfMonth(1);
+			return java.util.Optional.of(mes.withDayOfMonth(Math.min(dia, mes.lengthOfMonth())));
+		}
+		return cobrancaRepository.findFirstByUnidadeIdOrderByDataVencimentoDesc(idUnidade)
+				.map(CobrancaOrdinaria::getDataVencimento);
 	}
 
 	/**

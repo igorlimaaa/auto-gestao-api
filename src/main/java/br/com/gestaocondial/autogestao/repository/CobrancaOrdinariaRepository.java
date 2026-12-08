@@ -40,25 +40,6 @@ public interface CobrancaOrdinariaRepository
 	List<CobrancaOrdinaria> findPendentesDeSincronizacao(@Param("idCondominio") Long idCondominio,
 			@Param("situacoesFinais") Collection<String> situacoesFinais);
 
-	/**
-	 * Boletos em aberto de uma unidade que podem passar para o Pix Automático: vieram do banco, não
-	 * entraram ainda na troca e vencem dentro da janela.
-	 */
-	@Query("""
-			select c from CobrancaOrdinaria c
-			where c.unidade.id = :idUnidade
-			  and c.dataPagamento is null
-			  and c.codigoSolicitacao is not null
-			  and c.etapaPixAutomatico is null
-			  and c.origemCobranca = br.com.gestaocondial.autogestao.enumeration.OrigemCobrancaEnum.BOLETO
-			  and (c.situacaoBanco is null or c.situacaoBanco not in :situacoesFinais)
-			  and c.dataVencimento between :de and :ate
-			order by c.dataVencimento
-			""")
-	List<CobrancaOrdinaria> findCandidatasAoPixAutomatico(@Param("idUnidade") Long idUnidade,
-			@Param("de") LocalDate de, @Param("ate") LocalDate ate,
-			@Param("situacoesFinais") Collection<String> situacoesFinais);
-
 	List<CobrancaOrdinaria> findByEtapaPixAutomaticoInOrderByIdAsc(Collection<EtapaPixAutomaticoEnum> etapas);
 
 }

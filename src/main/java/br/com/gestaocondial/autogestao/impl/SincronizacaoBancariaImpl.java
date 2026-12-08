@@ -238,6 +238,12 @@ public class SincronizacaoBancariaImpl implements SincronizacaoBancariaService {
 		Optional<CobrancaOrdinaria> local = cobrancaRepository.findByUnidadeIdAndCompetencia(unidade.getId(),
 				competencia);
 		if (local.isPresent()) {
+			if (local.get().getOrigemCobranca() == OrigemCobrancaEnum.PIX_AUTOMATICO) {
+				// O mês já é cobrado pelo Pix Automático: um boleto da mesma competência seria cobrança em dobro.
+				log.warn("Unidade {} já tem a competência {} cobrada pelo Pix Automático; boleto {} ignorado. "
+						+ "Cancele-o no banco.", unidade.getId(), competencia, dados.codigoSolicitacao());
+				return Localizacao.sem(MotivoDePendenciaEnum.COMPETENCIA_DUPLICADA);
+			}
 			String jaVinculada = local.get().getCodigoSolicitacao();
 			if (jaVinculada != null && !jaVinculada.equals(dados.codigoSolicitacao())) {
 				log.warn("Unidade {} já tem a cobrança {} na competência {}; {} ignorada.", unidade.getId(),

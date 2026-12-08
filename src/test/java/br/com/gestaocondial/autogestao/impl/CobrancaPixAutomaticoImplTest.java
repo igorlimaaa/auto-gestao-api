@@ -8,8 +8,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -17,13 +15,13 @@ import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -45,9 +43,11 @@ import br.com.gestaocondial.autogestao.domain.Pessoa;
 import br.com.gestaocondial.autogestao.domain.Unidade;
 import br.com.gestaocondial.autogestao.dto.CobrancaOrdinariaDto;
 import br.com.gestaocondial.autogestao.enumeration.EtapaPixAutomaticoEnum;
+import br.com.gestaocondial.autogestao.enumeration.MotivoDePendenciaEnum;
 import br.com.gestaocondial.autogestao.enumeration.OrigemCobrancaEnum;
 import br.com.gestaocondial.autogestao.enumeration.SituacaoPixAutomaticoEnum;
 import br.com.gestaocondial.autogestao.repository.AutorizacaoPixAutomaticoRepository;
+import br.com.gestaocondial.autogestao.repository.CobrancaBancoPendenteRepository;
 import br.com.gestaocondial.autogestao.repository.CobrancaOrdinariaRepository;
 import br.com.gestaocondial.autogestao.repository.CondominioRepository;
 import br.com.gestaocondial.autogestao.repository.EnderecoRepository;
@@ -58,9 +58,9 @@ import br.com.gestaocondial.autogestao.service.CobrancaPixAutomaticoService;
 import br.com.gestaocondial.autogestao.service.SincronizacaoBancariaService;
 
 /**
- * Troca do boleto do mês pela cobr do Pix Automático com o banco SIMULADO — nenhuma chamada real ao
- * Inter. Configurado como produção com só a unidade 101 liberada. O que se verifica, acima de tudo: o
- * boleto só é cancelado depois da cobr aceita, e a unidade nunca fica sem cobrança nem com duas.
+ * Cobrança mensal pelo Pix Automático, sem boleto, com o banco SIMULADO — nenhuma chamada real ao
+ * Inter. Configurado como produção com só a unidade 101 liberada. Taxa do condomínio 850, vencimento no
+ * dia de daqui a 5 dias (dentro da janela D-7 a D-2).
  */
 @SpringBootTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -89,6 +89,9 @@ class CobrancaPixAutomaticoImplTest {
 	private CobrancaOrdinariaRepository cobrancaRepository;
 
 	@Autowired
+	private CobrancaBancoPendenteRepository pendenciaRepository;
+
+	@Autowired
 	private CondominioRepository condominioRepository;
 
 	@Autowired
@@ -106,26 +109,31 @@ class CobrancaPixAutomaticoImplTest {
 	@MockitoBean
 	private InterPixAutomaticoClient pix;
 
+	private Condominio condominio;
+
 	private Unidade unidade101;
 
 	private Unidade unidade102;
 
-	private LocalDate hoje;
+	private LocalDate vencimento;
 
 	@BeforeEach
 	void prepararCenario() {
-		hoje = LocalDate.now();
-		Condominio condominio = new Condominio();
+		vencimento = LocalDate.now().plusDays(5);
+		condominio = new Condominio();
 		condominio.setEndereco(enderecoRepository.save(new Endereco()));
 		condominio.setPossuiTaxaExtra(false);
+		condominio.setValorTaxaCondominial(850.0);
+		condominio.setDiaVencimentoTaxaOrdinaria(vencimento.getDayOfMonth());
 		condominio = condominioRepository.save(condominio);
-		unidade101 = unidade(condominio, "101");
-		unidade102 = unidade(condominio, "102");
+		unidade101 = unidade("101");
+		unidade102 = unidade("102");
 		when(banco.integrado(any())).thenReturn(true);
 	}
 
 	@AfterEach
 	void limparDados() {
+		pendenciaRepository.deleteAll();
 		cobrancaRepository.deleteAll();
 		autorizacaoRepository.deleteAll();
 		pessoaRepository.deleteAll();
@@ -135,45 +143,202 @@ class CobrancaPixAutomaticoImplTest {
 	}
 
 	@Test
-	void trocaCompletaCobrDepoisBoletoCanceladoDepoisPaga() {
+	void geraACobrancaDoMesSemBoletoEAcompanhaAtePaga() {
 		autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
-		CobrancaOrdinaria boleto = boleto(unidade101, "cod-101", hoje.plusDays(6), 1000.0);
-		String txid = CobrancaPixAutomaticoImpl.txid(unidade101.getId(), boleto.getCompetencia());
+		String txid = CobrancaPixAutomaticoImpl.txid(unidade101.getId(), vencimento.withDayOfMonth(1));
 		when(pix.criarCobranca(anyLong(), eq(txid), any())).thenReturn(cobr(txid, "CRIADA"));
 
-		// Rodada 1: cria a cobr com o valor e o vencimento do boleto; o boleto ainda vale.
 		servico.processar();
+
 		ArgumentCaptor<NovaCobranca> enviada = ArgumentCaptor.forClass(NovaCobranca.class);
 		verify(pix).criarCobranca(anyLong(), eq(txid), enviada.capture());
 		assertEquals(ID_REC, enviada.getValue().idRec());
-		assertEquals(boleto.getDataVencimento(), enviada.getValue().dataDeVencimento());
-		assertEquals(0, new BigDecimal("1000.00").compareTo(enviada.getValue().valor()));
-		verify(pix, never()).cancelarBoleto(anyLong(), anyString(), anyString());
-		assertEquals(EtapaPixAutomaticoEnum.AGUARDANDO_ACEITE, recarregar(boleto).getEtapaPixAutomatico());
-		assertEquals(OrigemCobrancaEnum.BOLETO, recarregar(boleto).getOrigemCobranca());
+		assertEquals(vencimento, enviada.getValue().dataDeVencimento());
+		assertEquals(0, new BigDecimal("850.00").compareTo(enviada.getValue().valor()));
+		CobrancaOrdinaria gerada = unica();
+		assertEquals(OrigemCobrancaEnum.PIX_AUTOMATICO, gerada.getOrigemCobranca());
+		assertEquals(EtapaPixAutomaticoEnum.AGUARDANDO_ACEITE, gerada.getEtapaPixAutomatico());
+		assertEquals(vencimento.withDayOfMonth(1), gerada.getCompetencia());
+		assertNull(gerada.getCodigoSolicitacao());
 
-		// Rodada 2: cobr aceita → confere o boleto em aberto e só então o cancela.
 		when(pix.consultarCobranca(anyLong(), eq(txid))).thenReturn(Optional.of(cobr(txid, "ATIVA")));
-		when(banco.recuperar(anyLong(), eq("cod-101"))).thenReturn(boletoNoBanco("cod-101", "A_RECEBER"));
 		servico.processar();
-		InOrder ordem = inOrder(pix, banco);
-		ordem.verify(pix).criarCobranca(anyLong(), eq(txid), any());
-		ordem.verify(banco).recuperar(anyLong(), eq("cod-101"));
-		ordem.verify(pix).cancelarBoleto(anyLong(), eq("cod-101"), anyString());
-		CobrancaOrdinaria trocada = recarregar(boleto);
-		assertEquals(EtapaPixAutomaticoEnum.ATIVA, trocada.getEtapaPixAutomatico());
-		assertEquals(OrigemCobrancaEnum.PIX_AUTOMATICO, trocada.getOrigemCobranca());
+		assertEquals(EtapaPixAutomaticoEnum.ATIVA, unica().getEtapaPixAutomatico());
 
-		// Rodada 3: cobr liquidada → paga. Nenhuma cobr nova para a mesma competência.
 		when(pix.consultarCobranca(anyLong(), eq(txid))).thenReturn(Optional.of(cobr(txid, "CONCLUIDA")));
 		servico.processar();
-		CobrancaOrdinaria paga = recarregar(boleto);
+		CobrancaOrdinaria paga = unica();
 		assertEquals(EtapaPixAutomaticoEnum.PAGA, paga.getEtapaPixAutomatico());
 		assertNotNull(paga.getDataPagamento());
 		assertEquals("PIX", paga.getOrigemRecebimento());
+
+		// Nunca uma segunda cobr nem uma segunda cobrança da mesma competência.
 		verify(pix, times(1)).criarCobranca(anyLong(), anyString(), any());
-		verify(pix, times(1)).cancelarBoleto(anyLong(), anyString(), anyString());
 		assertEquals(1, cobrancaRepository.count());
+	}
+
+	@Test
+	void descontoDaUnidadeEntraNoValor() {
+		unidade101.setPercentualDescontoTaxa(new BigDecimal("50"));
+		unidade101 = unidadeRepository.save(unidade101);
+		autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
+		when(pix.criarCobranca(anyLong(), anyString(), any())).thenAnswer(i -> cobr(i.getArgument(1), "CRIADA"));
+
+		servico.processar();
+
+		ArgumentCaptor<NovaCobranca> enviada = ArgumentCaptor.forClass(NovaCobranca.class);
+		verify(pix).criarCobranca(anyLong(), anyString(), enviada.capture());
+		assertEquals(0, new BigDecimal("425.00").compareTo(enviada.getValue().valor()));
+	}
+
+	@Test
+	void unidadeIsentaNaoECobrada() {
+		unidade101.setPercentualDescontoTaxa(new BigDecimal("100"));
+		unidade101 = unidadeRepository.save(unidade101);
+		autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
+
+		servico.processar();
+
+		verify(pix, never()).criarCobranca(anyLong(), anyString(), any());
+		assertEquals(0, cobrancaRepository.count());
+	}
+
+	@Test
+	void vencimentoAlemDeD7AindaNaoGeraNada() {
+		condominio.setDiaVencimentoTaxaOrdinaria(LocalDate.now().plusDays(9).getDayOfMonth());
+		condominioRepository.save(condominio);
+		autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
+
+		servico.processar();
+
+		verify(pix, never()).criarCobranca(anyLong(), anyString(), any());
+		assertEquals(0, cobrancaRepository.count());
+	}
+
+	@Test
+	void vencimentoAMenosDeDoisDiasNaoGeraNada() {
+		condominio.setDiaVencimentoTaxaOrdinaria(LocalDate.now().plusDays(1).getDayOfMonth());
+		condominioRepository.save(condominio);
+		autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
+
+		servico.processar();
+
+		verify(pix, never()).criarCobranca(anyLong(), anyString(), any());
+	}
+
+	@Test
+	void unidadeForaDaListaLiberadaNaoGeraNada() {
+		autorizacao(unidade102, SituacaoPixAutomaticoEnum.APROVADA);
+
+		servico.processar();
+
+		verify(pix, never()).criarCobranca(anyLong(), anyString(), any());
+		assertEquals(0, cobrancaRepository.count());
+	}
+
+	@Test
+	void autorizacaoAindaNaoAprovadaNaoGeraNada() {
+		autorizacao(unidade101, SituacaoPixAutomaticoEnum.CRIADA);
+
+		servico.processar();
+
+		verify(pix, never()).criarCobranca(anyLong(), anyString(), any());
+	}
+
+	@Test
+	void competenciaQueJaTemBoletoNaoECobradaEmDobro() {
+		autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
+		CobrancaOrdinaria boleto = new CobrancaOrdinaria();
+		boleto.setUnidade(unidade101);
+		boleto.setCompetencia(vencimento.withDayOfMonth(1));
+		boleto.setDataVencimento(vencimento);
+		boleto.setCodigoSolicitacao("cod-101");
+		boleto.setValor(850.0);
+		cobrancaRepository.save(boleto);
+
+		servico.processar();
+
+		verify(pix, never()).criarCobranca(anyLong(), anyString(), any());
+		assertEquals(1, cobrancaRepository.count());
+	}
+
+	@Test
+	void recusaDefinitivaNaCriacaoMarcaFalhou() {
+		autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
+		when(pix.criarCobranca(anyLong(), anyString(), any())).thenThrow(new InterApiException("HTTP 400", null, 400));
+
+		servico.processar();
+
+		CobrancaOrdinaria falhou = unica();
+		assertEquals(EtapaPixAutomaticoEnum.FALHOU, falhou.getEtapaPixAutomatico());
+		assertNotNull(falhou.getFalhaPixAutomatico());
+	}
+
+	@Test
+	void falhaTemporariaRetomaComOMesmoTxid() {
+		autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
+		String txid = CobrancaPixAutomaticoImpl.txid(unidade101.getId(), vencimento.withDayOfMonth(1));
+		when(pix.criarCobranca(anyLong(), eq(txid), any()))
+				.thenThrow(new InterApiException("HTTP 503", null, 503))
+				.thenReturn(cobr(txid, "CRIADA"));
+
+		servico.processar();
+		assertEquals(EtapaPixAutomaticoEnum.AGENDANDO, unica().getEtapaPixAutomatico());
+
+		when(pix.consultarCobranca(anyLong(), eq(txid))).thenReturn(Optional.empty());
+		servico.processar();
+
+		verify(pix, times(2)).criarCobranca(anyLong(), eq(txid), any());
+		CobrancaOrdinaria depois = unica();
+		assertEquals(EtapaPixAutomaticoEnum.AGUARDANDO_ACEITE, depois.getEtapaPixAutomatico());
+		assertEquals(2, depois.getTentativasPixAutomatico());
+		assertEquals(1, cobrancaRepository.count());
+	}
+
+	@Test
+	void cobrRecusadaFicaNaoPaga() {
+		autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
+		String txid = CobrancaPixAutomaticoImpl.txid(unidade101.getId(), vencimento.withDayOfMonth(1));
+		when(pix.criarCobranca(anyLong(), eq(txid), any())).thenReturn(cobr(txid, "ATIVA"));
+		servico.processar();
+
+		when(pix.consultarCobranca(anyLong(), eq(txid))).thenReturn(Optional.of(cobr(txid, "REJEITADA")));
+		servico.processar();
+
+		CobrancaOrdinaria naoPaga = unica();
+		assertEquals(EtapaPixAutomaticoEnum.NAO_PAGA, naoPaga.getEtapaPixAutomatico());
+		assertNull(naoPaga.getDataPagamento());
+	}
+
+	@Test
+	void boletoImportadoDeUmMesJaCobradoPeloPixViraPendenciaEnaoSobrescreve() {
+		autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
+		when(pix.criarCobranca(anyLong(), anyString(), any())).thenAnswer(i -> cobr(i.getArgument(1), "CRIADA"));
+		servico.processar();
+		when(banco.listar(anyLong(), any(), any())).thenReturn(List.of(new InterCobranca(
+				new InterCobranca.Cobranca("cod-novo", "101-" + vencimento.getYear() % 100, "A_RECEBER", null, null,
+						vencimento, new BigDecimal("850.00"), null, null),
+				null, null)));
+
+		sincronizacao.importar(condominio.getId());
+
+		CobrancaOrdinaria doPix = unica();
+		assertNull(doPix.getCodigoSolicitacao());
+		assertEquals(OrigemCobrancaEnum.PIX_AUTOMATICO, doPix.getOrigemCobranca());
+		assertEquals(MotivoDePendenciaEnum.COMPETENCIA_DUPLICADA,
+				pendenciaRepository.findAll().get(0).getMotivo());
+	}
+
+	@Test
+	void telaNaoOfereceBoletoParaCobrancaDoPix() {
+		autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
+		when(pix.criarCobranca(anyLong(), anyString(), any())).thenAnswer(i -> cobr(i.getArgument(1), "ATIVA"));
+		servico.processar();
+
+		CobrancaOrdinariaDto dto = cobrancas.findCobranca(unica().getId());
+		assertEquals(OrigemCobrancaEnum.PIX_AUTOMATICO, dto.getOrigemCobranca());
+		assertEquals(EtapaPixAutomaticoEnum.ATIVA, dto.getEtapaPixAutomatico());
+		assertEquals(Boolean.FALSE, dto.getPodeVerBoleto());
 	}
 
 	@Test
@@ -181,195 +346,30 @@ class CobrancaPixAutomaticoImplTest {
 		String txid = CobrancaPixAutomaticoImpl.txid(17L, LocalDate.of(2027, 1, 1));
 		assertEquals("GCPA000000000000017C202701", txid);
 		assertTrue(txid.matches("[a-zA-Z0-9]{26,35}"), txid);
-		assertEquals(txid, CobrancaPixAutomaticoImpl.txid(17L, LocalDate.of(2027, 1, 1)));
 	}
 
 	@Test
-	void vencimentoAlemDeD7AindaNaoGeraCobr() {
-		autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
-		boleto(unidade101, "cod-longe", hoje.plusDays(8), 1000.0);
-
-		servico.processar();
-
-		verify(pix, never()).criarCobranca(anyLong(), anyString(), any());
-	}
-
-	@Test
-	void vencimentoAMenosDeDoisDiasNaoGeraCobr() {
-		autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
-		boleto(unidade101, "cod-perto", hoje.plusDays(1), 1000.0);
-
-		servico.processar();
-
-		verify(pix, never()).criarCobranca(anyLong(), anyString(), any());
-	}
-
-	@Test
-	void unidadeForaDaListaLiberadaNaoEscreveNada() {
-		autorizacao(unidade102, SituacaoPixAutomaticoEnum.APROVADA);
-		CobrancaOrdinaria boleto = boleto(unidade102, "cod-102", hoje.plusDays(5), 1000.0);
-
-		servico.processar();
-
-		verify(pix, never()).criarCobranca(anyLong(), anyString(), any());
-		assertNull(recarregar(boleto).getEtapaPixAutomatico());
-	}
-
-	@Test
-	void autorizacaoAindaNaoAprovadaNaoGeraCobr() {
-		autorizacao(unidade101, SituacaoPixAutomaticoEnum.CRIADA);
-		boleto(unidade101, "cod-101", hoje.plusDays(5), 1000.0);
-
-		servico.processar();
-
-		verify(pix, never()).criarCobranca(anyLong(), anyString(), any());
-	}
-
-	@Test
-	void cobrNaoAceitaAteAVesperaECanceladaEOBoletoContinua() {
-		AutorizacaoPixAutomatico autorizacao = autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
-		CobrancaOrdinaria boleto = emEtapa(boleto(unidade101, "cod-101", hoje.plusDays(1), 1000.0), autorizacao,
-				EtapaPixAutomaticoEnum.AGUARDANDO_ACEITE);
-		String txid = boleto.getTxidPixAutomatico();
-		when(pix.consultarCobranca(anyLong(), eq(txid))).thenReturn(Optional.of(cobr(txid, "CRIADA")));
-		when(pix.cancelarCobranca(anyLong(), eq(txid))).thenReturn(cobr(txid, "CANCELADA"));
-
-		servico.processar();
-
-		verify(pix).cancelarCobranca(anyLong(), eq(txid));
-		verify(pix, never()).cancelarBoleto(anyLong(), anyString(), anyString());
-		CobrancaOrdinaria depois = recarregar(boleto);
-		assertEquals(EtapaPixAutomaticoEnum.DESFEITA, depois.getEtapaPixAutomatico());
-		assertEquals(OrigemCobrancaEnum.BOLETO, depois.getOrigemCobranca());
-	}
-
-	@Test
-	void boletoPagoAntesDaTrocaDesfazACobrEnaoCancelaOBoleto() {
-		AutorizacaoPixAutomatico autorizacao = autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
-		CobrancaOrdinaria boleto = emEtapa(boleto(unidade101, "cod-101", hoje.plusDays(5), 1000.0), autorizacao,
-				EtapaPixAutomaticoEnum.AGUARDANDO_ACEITE);
-		String txid = boleto.getTxidPixAutomatico();
-		when(pix.consultarCobranca(anyLong(), eq(txid))).thenReturn(Optional.of(cobr(txid, "ATIVA")));
-		when(banco.recuperar(anyLong(), eq("cod-101"))).thenReturn(boletoNoBanco("cod-101", "RECEBIDO"));
-		when(pix.cancelarCobranca(anyLong(), eq(txid))).thenReturn(cobr(txid, "CANCELADA"));
-
-		servico.processar();
-
-		verify(pix, never()).cancelarBoleto(anyLong(), anyString(), anyString());
-		verify(pix).cancelarCobranca(anyLong(), eq(txid));
-		assertEquals(EtapaPixAutomaticoEnum.DESFEITA, recarregar(boleto).getEtapaPixAutomatico());
-	}
-
-	@Test
-	void recusaDefinitivaDoBancoNaCriacaoDeixaOBoleto() {
-		autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
-		CobrancaOrdinaria boleto = boleto(unidade101, "cod-101", hoje.plusDays(5), 1000.0);
-		when(pix.criarCobranca(anyLong(), anyString(), any()))
-				.thenThrow(new InterApiException("HTTP 400", null, 400));
-
-		servico.processar();
-
-		CobrancaOrdinaria depois = recarregar(boleto);
-		assertEquals(EtapaPixAutomaticoEnum.FALHOU, depois.getEtapaPixAutomatico());
-		assertEquals(OrigemCobrancaEnum.BOLETO, depois.getOrigemCobranca());
-		verify(pix, never()).cancelarBoleto(anyLong(), anyString(), anyString());
-	}
-
-	@Test
-	void falhaTemporariaNaCriacaoRetomaComOMesmoTxid() {
-		autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
-		CobrancaOrdinaria boleto = boleto(unidade101, "cod-101", hoje.plusDays(5), 1000.0);
-		String txid = CobrancaPixAutomaticoImpl.txid(unidade101.getId(), boleto.getCompetencia());
-		when(pix.criarCobranca(anyLong(), eq(txid), any()))
-				.thenThrow(new InterApiException("HTTP 503", null, 503))
-				.thenReturn(cobr(txid, "CRIADA"));
-
-		servico.processar();
-		assertEquals(EtapaPixAutomaticoEnum.AGENDANDO, recarregar(boleto).getEtapaPixAutomatico());
-
-		// Próxima rodada: o banco não conhece o txid → repete o PUT com o MESMO txid.
-		when(pix.consultarCobranca(anyLong(), eq(txid))).thenReturn(Optional.empty());
-		servico.processar();
-
-		verify(pix, times(2)).criarCobranca(anyLong(), eq(txid), any());
-		CobrancaOrdinaria depois = recarregar(boleto);
-		assertEquals(EtapaPixAutomaticoEnum.AGUARDANDO_ACEITE, depois.getEtapaPixAutomatico());
-		assertEquals(2, depois.getTentativasPixAutomatico());
-	}
-
-	@Test
-	void falhaAoCancelarOBoletoERetomadaSemCancelarDuasVezes() {
-		AutorizacaoPixAutomatico autorizacao = autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
-		CobrancaOrdinaria boleto = emEtapa(boleto(unidade101, "cod-101", hoje.plusDays(5), 1000.0), autorizacao,
-				EtapaPixAutomaticoEnum.AGUARDANDO_ACEITE);
-		String txid = boleto.getTxidPixAutomatico();
-		when(pix.consultarCobranca(anyLong(), eq(txid))).thenReturn(Optional.of(cobr(txid, "ATIVA")));
-		when(banco.recuperar(anyLong(), eq("cod-101"))).thenReturn(boletoNoBanco("cod-101", "A_RECEBER"));
-		doThrow(new InterApiException("timeout")).when(pix).cancelarBoleto(anyLong(), eq("cod-101"), anyString());
-
-		servico.processar();
-		assertEquals(EtapaPixAutomaticoEnum.CANCELANDO_BOLETO, recarregar(boleto).getEtapaPixAutomatico());
-		assertEquals(OrigemCobrancaEnum.BOLETO, recarregar(boleto).getOrigemCobranca());
-
-		// O cancelamento tinha chegado ao banco: na rodada seguinte o boleto já aparece cancelado.
-		when(banco.recuperar(anyLong(), eq("cod-101"))).thenReturn(boletoNoBanco("cod-101", "CANCELADO"));
-		servico.processar();
-
-		verify(pix, times(1)).cancelarBoleto(anyLong(), anyString(), anyString());
-		CobrancaOrdinaria depois = recarregar(boleto);
-		assertEquals(EtapaPixAutomaticoEnum.ATIVA, depois.getEtapaPixAutomatico());
-		assertEquals(OrigemCobrancaEnum.PIX_AUTOMATICO, depois.getOrigemCobranca());
-	}
-
-	@Test
-	void cobrRecusadaDepoisDaTrocaFicaNaoPaga() {
-		AutorizacaoPixAutomatico autorizacao = autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
-		CobrancaOrdinaria boleto = emEtapa(boleto(unidade101, "cod-101", hoje.plusDays(5), 1000.0), autorizacao,
-				EtapaPixAutomaticoEnum.ATIVA);
-		String txid = boleto.getTxidPixAutomatico();
-		when(pix.consultarCobranca(anyLong(), eq(txid))).thenReturn(Optional.of(cobr(txid, "REJEITADA")));
-
-		servico.processar();
-
-		assertEquals(EtapaPixAutomaticoEnum.NAO_PAGA, recarregar(boleto).getEtapaPixAutomatico());
-	}
-
-	@Test
-	void sincronizacaoDosBoletosIgnoraACobrancaTrocadaEATelaEscondeOBoleto() {
-		AutorizacaoPixAutomatico autorizacao = autorizacao(unidade101, SituacaoPixAutomaticoEnum.APROVADA);
-		CobrancaOrdinaria boleto = boleto(unidade101, "cod-101", hoje.plusDays(5), 1000.0);
-		boleto.setLinhaDigitavel("23790000000000000000000000000000000000000000000");
-		boleto.setPixCopiaCola("000201...");
-		boleto = emEtapa(cobrancaRepository.save(boleto), autorizacao, EtapaPixAutomaticoEnum.ATIVA);
-		boleto.setOrigemCobranca(OrigemCobrancaEnum.PIX_AUTOMATICO);
-		boleto = cobrancaRepository.save(boleto);
-
-		sincronizacao.sincronizarPendentes(null);
-		verify(banco, never()).recuperar(anyLong(), eq("cod-101"));
-
-		CobrancaOrdinariaDto dto = cobrancas.findCobranca(boleto.getId());
-		assertEquals(OrigemCobrancaEnum.PIX_AUTOMATICO, dto.getOrigemCobranca());
-		assertNull(dto.getLinhaDigitavel());
-		assertNull(dto.getPixCopiaCola());
-		assertEquals(Boolean.FALSE, dto.getPodeVerBoleto());
+	void diaQueNaoExisteNoMesVaiParaOUltimoDia() {
+		assertEquals(List.of(LocalDate.of(2027, 2, 28)), CobrancaPixAutomaticoImpl.vencimentosEntre(31,
+				LocalDate.of(2027, 2, 25), LocalDate.of(2027, 3, 3)));
 	}
 
 	// ------------------------------------------------------------------ cenário
 
-	private Unidade unidade(Condominio dono, String numero) {
+	private Unidade unidade(String numero) {
 		Unidade unidade = new Unidade();
-		unidade.setCondominio(dono);
+		unidade.setCondominio(condominio);
 		unidade.setBloco("");
 		unidade.setNumero(numero);
 		return unidadeRepository.save(unidade);
 	}
 
-	private AutorizacaoPixAutomatico autorizacao(Unidade unidade, SituacaoPixAutomaticoEnum situacao) {
+	private void autorizacao(Unidade unidade, SituacaoPixAutomaticoEnum situacao) {
 		Pessoa pessoa = new Pessoa();
 		pessoa.setNomeCompleto("Morador " + unidade.getNumero());
 		pessoa.setEmail("morador" + unidade.getNumero() + "@teste.com");
 		pessoa.setCpf("12345678909");
-		pessoa.setCondominio(unidade.getCondominio());
+		pessoa.setCondominio(condominio);
 		pessoa.setUnidade(unidade);
 		pessoa = pessoaRepository.save(pessoa);
 
@@ -379,42 +379,19 @@ class CobrancaPixAutomaticoImplTest {
 		autorizacao.setIdRec(ID_REC);
 		autorizacao.setContrato("COND1-UN" + unidade.getNumero());
 		autorizacao.setSituacao(situacao);
-		autorizacao.setValorMinimoRecebedor(new BigDecimal("1000.00"));
-		autorizacao.setDataInicial(hoje.minusMonths(1));
-		return autorizacaoRepository.save(autorizacao);
+		autorizacao.setValorMinimoRecebedor(new BigDecimal("850.00"));
+		autorizacao.setDataInicial(LocalDate.now().minusMonths(1));
+		autorizacaoRepository.save(autorizacao);
 	}
 
-	private CobrancaOrdinaria boleto(Unidade unidade, String codigo, LocalDate vencimento, Double valor) {
-		CobrancaOrdinaria cobranca = new CobrancaOrdinaria();
-		cobranca.setUnidade(unidade);
-		cobranca.setCompetencia(vencimento.withDayOfMonth(1));
-		cobranca.setDataVencimento(vencimento);
-		cobranca.setCodigoSolicitacao(codigo);
-		cobranca.setSituacaoBanco("A_RECEBER");
-		cobranca.setValor(valor);
-		return cobrancaRepository.save(cobranca);
-	}
-
-	private CobrancaOrdinaria emEtapa(CobrancaOrdinaria cobranca, AutorizacaoPixAutomatico autorizacao,
-			EtapaPixAutomaticoEnum etapa) {
-		cobranca.setAutorizacaoPixAutomatico(autorizacao);
-		cobranca.setTxidPixAutomatico(
-				CobrancaPixAutomaticoImpl.txid(cobranca.getUnidade().getId(), cobranca.getCompetencia()));
-		cobranca.setEtapaPixAutomatico(etapa);
-		return cobrancaRepository.save(cobranca);
-	}
-
-	private CobrancaOrdinaria recarregar(CobrancaOrdinaria cobranca) {
-		return cobrancaRepository.findById(cobranca.getId()).orElseThrow();
+	private CobrancaOrdinaria unica() {
+		List<CobrancaOrdinaria> todas = cobrancaRepository.findAll();
+		assertEquals(1, todas.size());
+		return todas.get(0);
 	}
 
 	private static InterCobrancaRecorrente cobr(String txid, String status) {
 		return new InterCobrancaRecorrente(txid, ID_REC, status);
-	}
-
-	private static InterCobranca boletoNoBanco(String codigo, String situacao) {
-		return new InterCobranca(new InterCobranca.Cobranca(codigo, "101-26", situacao, null, null, null, null, null,
-				null), null, null);
 	}
 
 }

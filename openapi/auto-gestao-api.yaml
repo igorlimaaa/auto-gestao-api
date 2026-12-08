@@ -1870,18 +1870,17 @@ components:
           readOnly: true
           enum: [BOLETO, PIX_AUTOMATICO]
           description: >
-            BOLETO (padrão) ou PIX_AUTOMATICO — a unidade tem Pix Automático aprovado e o boleto do mês
-            foi trocado pela cobrança recorrente no banco (o débito é agendado no banco do morador). Em
+            BOLETO (importada do Banco Inter) ou PIX_AUTOMATICO — gerada por este sistema e cobrada como
+            cobrança recorrente (cobr) no banco do morador que autorizou o Pix Automático. Em
             PIX_AUTOMATICO não há boleto: `linhaDigitavel`, `codigoBarras` e `pixCopiaCola` vêm vazios.
         etapaPixAutomatico:
           type: string
           readOnly: true
-          enum: [AGENDANDO, AGUARDANDO_ACEITE, CANCELANDO_BOLETO, ATIVA, PAGA, DESFEITA, FALHOU, NAO_PAGA]
+          enum: [AGENDANDO, AGUARDANDO_ACEITE, ATIVA, PAGA, FALHOU, NAO_PAGA]
           description: >
-            Passo da troca do boleto pela cobrança do Pix Automático; ausente quando a unidade não entrou
-            nela. Até ATIVA o boleto continua valendo. DESFEITA/FALHOU: a troca não aconteceu e o boleto
-            vale. NAO_PAGA: a cobrança do Pix não foi paga depois do cancelamento do boleto — é preciso
-            emitir outro boleto.
+            Passo da cobrança pelo Pix Automático; ausente nas cobranças por boleto. FALHOU (o banco não
+            aceitou criar a cobrança) e NAO_PAGA (encerrada sem pagamento) deixam a unidade em aberto, sem
+            boleto de reserva: a gestão precisa combinar outra forma de pagamento.
     CobrancaBancoPendente:
       type: object
       description: Cobrança emitida no banco que não virou cobrança no sistema.
