@@ -166,26 +166,42 @@ As cobranças nascem no Inter (recorrência criada lá). Este serviço só **con
   Inter real: os cinco campos (`disponivel`, três bloqueios, `limite`) chegam.
 - **Smoke test real** (opt-in): `INTER_SMOKE_DIR=<pasta> ./mvnw test -Dtest=InterCobrancaClientSmokeTest`.
 
-## Pix Automático (Jornada 2) — só homologação
+## Pix Automático (Jornada 2)
 
-Primeira integração de **escrita** com o Inter (recorrência, location, cobrança recorrente). Em
-homologação; nada disso liga em produção.
+Primeira integração de **escrita** com o Inter (location + recorrência). Ainda sem cobrança (`cobr`):
+a recorrência sozinha não debita nada. Resultados reais em `docs/pix-automatico-sandbox.md`.
 
-- **Flag** `banking.inter.pix-automatico.habilitado` (`InterProperties.pixAutomatico`): `false` no
-  `application.properties`, `true` só no profile `hml` (`application-hml.properties`: url-base do
-  sandbox, `./credenciais-inter-hml`). Rodar: `-Dspring-boot.run.profiles=dev,hml`.
-- **Escopos de escrita** (`banking.inter.pix-automatico.escopos`) só entram no token com a flag
-  ligada (`InterProperties.escoposDoToken()`); os de leitura continuam em `banking.inter.escopos`.
-- **`GuardaDeAmbienteInter`** (fail-fast na subida): com a flag ligada, a aplicação não sobe se o
-  host da url-base não for exatamente `cdpj-sandbox.partners.uatinter.co` (https) ou se algum
-  `*.crt` em `diretorio-credenciais` não tiver emissor contendo "UAT Partners CDPJ". Com a flag
-  desligada não verifica nada. Testes em `GuardaDeAmbienteInterTest` (certificados de fixture
-  autoassinados em `src/test/resources/inter/guarda`).
-- **Credenciais HML**: `credenciais-inter-hml/<id>/` (no `.gitignore`), mesmo layout das de prod.
-  Nunca misturar com as de produção.
-- **Sondagem** (opt-in): `INTER_PIX_SANDBOX_DIR=./credenciais-inter-hml ./mvnw test
-  -Dtest=InterPixAutomaticoSandboxSmokeTest` — confere o host antes de cada chamada. Resultados em
-  `docs/pix-automatico-sandbox.md`.
+- **Flag** `banking.inter.pix-automatico.habilitado`: `false` em todo profile. Ligam: `hml`
+  (sandbox, `./credenciais-inter-hml`) e `pix-producao-local` (produção, **só na máquina local**, só a
+  unidade `1:1203`). Ex.: `-Dspring-boot.run.profiles=dev,hml`.
+- **Escopos de escrita** (`banking.inter.pix-automatico.escopos`) só entram no token com a flag ligada.
+- **`GuardaDeAmbienteInter`**: com a flag ligada, só sobe com url-base https exatamente no sandbox
+  (todo `*.crt` da pasta emitido pela CA "UAT Partners CDPJ") ou na produção do Inter — e, em
+  produção, só com `banking.inter.pix-automatico.unidades-liberadas` preenchida
+  (`[idCondominio:][bloco/]numero`, vazia por padrão). `exigirUnidadeLiberada` é chamado pelo
+  service **antes de qualquer escrita**: fora do sandbox, unidade fora da lista dá 409 e nada vai ao
+  banco. Flag desligada: toda escrita é recusada.
+- **Fluxo** (`PixAutomaticoImpl`, `InterPixAutomaticoClient`, `tb_autorizacao_pix_automatico` V16):
+  `POST /unidade/{id}/pix-automatico` → `POST /pix/v2/locrec` (gravada já como `PENDENTE`, para não
+  duplicar numa falha) → `POST /pix/v2/rec` → `GET /pix/v2/rec/{idRec}` (o copia-e-cola só vem no GET).
+  Uma autorização ativa por unidade (pedido repetido devolve a mesma, sem chamar o banco).
+  `DELETE` → `PATCH /pix/v2/rec/{idRec}` `CANCELADA`. `GET /pix-automatico` lista por unidade.
+- **Quem**: ativar, só o **morador cadastrado na unidade** (achado pelo e-mail do token) — é o CPF
+  dele que vai como devedor, e o banco só aceita a autorização do titular; síndico não ativa por ele.
+  Ver/cancelar: o morador da unidade ou visão ampla (síndico/administrador). Permissão base
+  `COBRANCA_LER`.
+- **Recorrência**: `vinculo.contrato` = `COND<id>[-B<bloco>]-UN<numero>`, `vinculo.objeto` = "Taxa
+  condominial <unidade>" (o Inter limita ambos a **35 caracteres**); mensal, valor **variável** com
+  `valorMinimoRecebedor` = valor da última cobrança da unidade (sem cobrança de referência, 409);
+  `dataInicial` = dia do vencimento de referência no primeiro mês com mais de 10 dias de folga;
+  `PERMITE_3R_7D`.
+- **Acompanhamento** (`AcompanhamentoPixAutomaticoJob`, a cada 30 min, só com a flag ligada):
+  reconsulta `CRIADA`/`APROVADA` e atualiza a situação (aprovação, recusa, expiração, cancelamento
+  pelo pagador). Webhook fica para depois.
+- **Credenciais HML**: `credenciais-inter-hml/<id>/` (no `.gitignore`). Nunca misturar com as de prod.
+- **Testes reais (opt-in)**: sandbox `INTER_PIX_SANDBOX_DIR`; produção só leitura
+  `INTER_PIX_PRODUCAO_LEITURA_DIR`; produção escrita só 1203 `INTER_PIX_1203_DIR` (hash do CPF
+  permitido em `credenciais-inter/<id>/devedor-1203.sha256`, fora do Git).
 
 ## Segurança
 

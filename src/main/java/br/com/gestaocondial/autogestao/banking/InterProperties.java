@@ -1,5 +1,7 @@
 package br.com.gestaocondial.autogestao.banking;
 
+import java.util.List;
+
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
@@ -10,8 +12,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *
  * <p>{@code escopos} são os escopos de leitura de sempre. O Pix Automático
  * ({@code banking.inter.pix-automatico.*}) só acrescenta os seus — os de escrita — quando
- * {@code habilitado=true}, e hoje isso só acontece no profile {@code hml} (sandbox), vigiado pela
- * {@link GuardaDeAmbienteInter}.</p>
+ * {@code habilitado=true}; e, fora do sandbox, só opera para as unidades listadas em
+ * {@code unidades-liberadas} (ver {@link GuardaDeAmbienteInter}).</p>
  */
 @ConfigurationProperties(prefix = "banking.inter")
 public record InterProperties(String urlBase, String diretorioCredenciais, String escopos,
@@ -30,8 +32,24 @@ public record InterProperties(String urlBase, String diretorioCredenciais, Strin
 		return pixAutomatico != null && pixAutomatico.habilitado();
 	}
 
-	/** Pix Automático (Jornada 2). Desligado por padrão em todo profile, exceto {@code hml}. */
-	public record PixAutomatico(@DefaultValue("false") boolean habilitado, String escopos) {
+	public List<String> unidadesLiberadasParaPixAutomatico() {
+		if (pixAutomatico == null || pixAutomatico.unidadesLiberadas() == null) {
+			return List.of();
+		}
+		// "unidades-liberadas=" vazio pode chegar como [""]: item em branco não libera nada.
+		return pixAutomatico.unidadesLiberadas().stream().filter(item -> item != null && !item.isBlank())
+				.map(String::trim).toList();
+	}
+
+	/**
+	 * Pix Automático (Jornada 2). Desligado por padrão em todo profile.
+	 *
+	 * @param unidadesLiberadas fora do sandbox, as ÚNICAS unidades em que o Pix Automático pode
+	 *            escrever no banco. Cada item é {@code [idCondominio:][bloco/]numero} — ex.:
+	 *            {@code 1:1203}. Vazia por padrão.
+	 */
+	public record PixAutomatico(@DefaultValue("false") boolean habilitado, String escopos,
+			@DefaultValue List<String> unidadesLiberadas) {
 	}
 
 }

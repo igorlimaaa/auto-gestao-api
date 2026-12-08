@@ -14,23 +14,27 @@ import java.util.stream.Stream;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.stereotype.Component;
 
+import br.com.gestaocondial.autogestao.domain.Unidade;
+import br.com.gestaocondial.autogestao.exception.PixAutomaticoIndisponivelException;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Trava de ambiente do Pix Automático. Enquanto a integração de escrita (criar recorrência, location,
- * cobrança) estiver em homologação, ligá-la só pode significar falar com o <b>sandbox</b> do Inter.
- * Com {@code banking.inter.pix-automatico.habilitado=true}, a aplicação NÃO sobe se:
+ * Trava de ambiente do Pix Automático — a primeira integração que ESCREVE no Inter (recorrência,
+ * location). Com {@code banking.inter.pix-automatico.habilitado=true}:
  *
  * <ul>
- * <li>o host de {@code banking.inter.url-base} não for exatamente {@value #HOST_SANDBOX}; ou</li>
- * <li>algum certificado ({@code *.crt}) em {@code diretorio-credenciais} não tiver sido emitido pela
- * CA de homologação (emissor contendo {@value #EMISSOR_SANDBOX}) — um certificado de produção
- * esquecido na pasta seria aceito pelo host de produção, nunca pelo sandbox, mas aqui ele não
- * chega nem a ser usado.</li>
+ * <li><b>Sandbox</b> ({@value #HOST_SANDBOX}): aceito para qualquer unidade, desde que todo
+ * certificado ({@code *.crt}) em {@code diretorio-credenciais} seja da CA de homologação (emissor
+ * contendo {@value #EMISSOR_SANDBOX}).</li>
+ * <li><b>Produção</b> ({@value #HOST_PRODUCAO}): só sobe com uma lista explícita
+ * {@code unidades-liberadas}, e toda escrita para unidade fora dela é recusada
+ * ({@link #exigirUnidadeLiberada(Unidade)}, chamado pelo service antes de falar com o banco).</li>
+ * <li>Qualquer outro host: a aplicação não sobe.</li>
  * </ul>
  *
- * Com a flag desligada, nada é verificado: o comportamento de leitura de sempre fica intacto.
+ * Com a flag desligada, nada é verificado na subida, e toda escrita é recusada.
  */
 @Slf4j
 @Component
@@ -38,6 +42,8 @@ import lombok.extern.slf4j.Slf4j;
 public class GuardaDeAmbienteInter implements InitializingBean {
 
 	static final String HOST_SANDBOX = "cdpj-sandbox.partners.uatinter.co";
+
+	static final String HOST_PRODUCAO = "cdpj.partners.bancointer.com.br";
 
 	static final String EMISSOR_SANDBOX = "UAT Partners CDPJ";
 
@@ -52,17 +58,78 @@ public class GuardaDeAmbienteInter implements InitializingBean {
 		if (!propriedades.pixAutomaticoHabilitado()) {
 			return;
 		}
-		verificarHost(propriedades.urlBase());
-		List<Path> certificados = certificadosEm(propriedades.diretorioCredenciais());
-		for (Path certificado : certificados) {
-			verificarEmissor(certificado);
+		String host = hostValidado(propriedades.urlBase());
+		if (HOST_SANDBOX.equals(host)) {
+			List<Path> certificados = certificadosEm(propriedades.diretorioCredenciais());
+			for (Path certificado : certificados) {
+				verificarEmissor(certificado);
+			}
+			log.warn("Pix Automático HABILITADO contra o sandbox do Inter; {} certificado(s) de homologação conferido(s).",
+					certificados.size());
+			return;
 		}
-		log.warn("Pix Automático HABILITADO contra o sandbox do Inter ({}); {} certificado(s) de homologação conferido(s).",
-				HOST_SANDBOX, certificados.size());
+		List<String> liberadas = propriedades.unidadesLiberadasParaPixAutomatico();
+		if (liberadas.isEmpty()) {
+			throw new AmbienteInterProibidoException("Pix Automático está habilitado contra a PRODUÇÃO do Inter, mas "
+					+ "banking.inter.pix-automatico.unidades-liberadas está vazia. Em produção ele só opera para "
+					+ "unidades listadas explicitamente.");
+		}
+		log.warn("Pix Automático HABILITADO contra a PRODUÇÃO do Inter, restrito às unidades {}.", liberadas);
 	}
 
-	/** Recusa qualquer url-base que não seja https no host exato do sandbox. */
-	public static void verificarHost(String urlBase) {
+	/**
+	 * Recusa a escrita no banco para uma unidade fora do que a configuração permite. No sandbox,
+	 * qualquer unidade; em produção, só as de {@code unidades-liberadas}.
+	 */
+	public void exigirUnidadeLiberada(Unidade unidade) {
+		if (!propriedades.pixAutomaticoHabilitado()) {
+			throw new PixAutomaticoIndisponivelException("O Pix Automático não está disponível.");
+		}
+		if (HOST_SANDBOX.equals(hostValidado(propriedades.urlBase()))) {
+			return;
+		}
+		if (!unidadeLiberada(unidade, propriedades.unidadesLiberadasParaPixAutomatico())) {
+			throw new PixAutomaticoIndisponivelException(
+					"O Pix Automático ainda não está disponível para esta unidade.");
+		}
+	}
+
+	/** Item {@code [idCondominio:][bloco/]numero}; número e bloco comparados sem diferenciar caixa. */
+	static boolean unidadeLiberada(Unidade unidade, List<String> liberadas) {
+		if (unidade == null || unidade.getNumero() == null) {
+			return false;
+		}
+		Long idCondominio = unidade.getCondominio() != null ? unidade.getCondominio().getId() : null;
+		String bloco = unidade.getBloco() == null ? "" : unidade.getBloco().trim();
+		String numero = unidade.getNumero().trim();
+		for (String item : liberadas) {
+			if (item == null || item.isBlank()) {
+				continue;
+			}
+			String resto = item.trim();
+			int doisPontos = resto.indexOf(':');
+			if (doisPontos >= 0) {
+				String condominio = resto.substring(0, doisPontos).trim();
+				if (idCondominio == null || !condominio.equals(String.valueOf(idCondominio))) {
+					continue;
+				}
+				resto = resto.substring(doisPontos + 1).trim();
+			}
+			String blocoDoItem = "";
+			int barra = resto.lastIndexOf('/');
+			if (barra >= 0) {
+				blocoDoItem = resto.substring(0, barra).trim();
+				resto = resto.substring(barra + 1).trim();
+			}
+			if (resto.equalsIgnoreCase(numero) && blocoDoItem.equalsIgnoreCase(bloco)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Só https no host exato do sandbox ou da produção do Inter; devolve o host. */
+	static String hostValidado(String urlBase) {
 		String host;
 		String esquema;
 		try {
@@ -72,11 +139,12 @@ public class GuardaDeAmbienteInter implements InitializingBean {
 		} catch (IllegalArgumentException e) {
 			throw new AmbienteInterProibidoException("banking.inter.url-base inválida: " + urlBase);
 		}
-		if (!"https".equalsIgnoreCase(esquema) || host == null || !HOST_SANDBOX.equalsIgnoreCase(host)) {
-			throw new AmbienteInterProibidoException("Pix Automático está habilitado, mas banking.inter.url-base ("
-					+ urlBase + ") não é o sandbox https://" + HOST_SANDBOX
-					+ ". Enquanto o Pix Automático estiver em homologação, ele só pode falar com o sandbox.");
+		if ("https".equalsIgnoreCase(esquema) && host != null
+				&& (HOST_SANDBOX.equalsIgnoreCase(host) || HOST_PRODUCAO.equalsIgnoreCase(host))) {
+			return host.toLowerCase();
 		}
+		throw new AmbienteInterProibidoException("Pix Automático está habilitado, mas banking.inter.url-base ("
+				+ urlBase + ") não é https://" + HOST_SANDBOX + " nem https://" + HOST_PRODUCAO + ".");
 	}
 
 	private static List<Path> certificadosEm(String diretorio) {
@@ -103,13 +171,13 @@ public class GuardaDeAmbienteInter implements InitializingBean {
 		}
 		String emissor = certificado.getIssuerX500Principal().getName();
 		if (!emissor.contains(EMISSOR_SANDBOX)) {
-			throw new AmbienteInterProibidoException("Pix Automático está habilitado, mas o certificado " + arquivo
-					+ " não é de homologação (emissor: " + emissor + "). Só certificados emitidos por \""
+			throw new AmbienteInterProibidoException("Pix Automático está habilitado no sandbox, mas o certificado "
+					+ arquivo + " não é de homologação (emissor: " + emissor + "). Só certificados emitidos por \""
 					+ EMISSOR_SANDBOX + "\" são aceitos.");
 		}
 	}
 
-	/** Configuração que apontaria o Pix Automático para fora do sandbox. Impede a subida. */
+	/** Configuração que apontaria o Pix Automático para um ambiente não permitido. Impede a subida. */
 	public static class AmbienteInterProibidoException extends IllegalStateException {
 
 		public AmbienteInterProibidoException(String mensagem) {

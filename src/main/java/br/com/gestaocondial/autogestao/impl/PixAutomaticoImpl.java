@@ -1,0 +1,317 @@
+package br.com.gestaocondial.autogestao.impl;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import br.com.gestaocondial.autogestao.banking.GuardaDeAmbienteInter;
+import br.com.gestaocondial.autogestao.banking.InterCobrancaClient;
+import br.com.gestaocondial.autogestao.banking.InterPixAutomaticoClient;
+import br.com.gestaocondial.autogestao.banking.InterPixAutomaticoClient.NovaRecorrencia;
+import br.com.gestaocondial.autogestao.banking.InterProperties;
+import br.com.gestaocondial.autogestao.banking.InterRecorrencia;
+import br.com.gestaocondial.autogestao.config.AlcanceDoPerfil;
+import br.com.gestaocondial.autogestao.config.AlcanceDoPerfil.Alcance;
+import br.com.gestaocondial.autogestao.config.EscopoDoCondominio;
+import br.com.gestaocondial.autogestao.domain.AutorizacaoPixAutomatico;
+import br.com.gestaocondial.autogestao.domain.CobrancaOrdinaria;
+import br.com.gestaocondial.autogestao.domain.Pessoa;
+import br.com.gestaocondial.autogestao.domain.Unidade;
+import br.com.gestaocondial.autogestao.dto.AutorizacaoPixAutomaticoDto;
+import br.com.gestaocondial.autogestao.enumeration.SituacaoPixAutomaticoEnum;
+import br.com.gestaocondial.autogestao.exception.AcessoNegadoException;
+import br.com.gestaocondial.autogestao.exception.AutorizacaoPixAutomaticoNaoEncontradaException;
+import br.com.gestaocondial.autogestao.exception.ContaBancariaNaoConfiguradaException;
+import br.com.gestaocondial.autogestao.exception.PixAutomaticoIndisponivelException;
+import br.com.gestaocondial.autogestao.exception.UnidadeNaoEncontradaException;
+import br.com.gestaocondial.autogestao.repository.AutorizacaoPixAutomaticoRepository;
+import br.com.gestaocondial.autogestao.repository.CobrancaOrdinariaRepository;
+import br.com.gestaocondial.autogestao.repository.PessoaRepository;
+import br.com.gestaocondial.autogestao.repository.UnidadeRepository;
+import br.com.gestaocondial.autogestao.service.PixAutomaticoService;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+
+/**
+ * Pix Automático (Jornada 2). Sem {@code @Transactional} nos métodos de propósito: as chamadas ao
+ * banco não seguram conexão do pool, e cada gravação é uma transação curta ({@link TransactionTemplate}),
+ * como na sincronização de cobranças.
+ *
+ * <p>Regras de acesso: <b>ativar</b> só o próprio morador da unidade (é o CPF dele que vai na
+ * recorrência, e o banco só aceita a autorização do titular); <b>ver e cancelar</b> o morador da
+ * unidade e quem tem visão ampla (síndico, administrador). Antes de qualquer escrita no banco, a
+ * {@link GuardaDeAmbienteInter} confere se a unidade está liberada.</p>
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class PixAutomaticoImpl implements PixAutomaticoService {
+
+	static final String OBJETO = "Taxa condominial";
+
+	private static final EnumSet<SituacaoPixAutomaticoEnum> ACOMPANHADAS = EnumSet.of(SituacaoPixAutomaticoEnum.CRIADA,
+			SituacaoPixAutomaticoEnum.APROVADA);
+
+	private final AutorizacaoPixAutomaticoRepository autorizacaoRepository;
+
+	private final UnidadeRepository unidadeRepository;
+
+	private final PessoaRepository pessoaRepository;
+
+	private final CobrancaOrdinariaRepository cobrancaRepository;
+
+	private final InterPixAutomaticoClient pixAutomatico;
+
+	private final InterCobrancaClient banco;
+
+	private final InterProperties propriedades;
+
+	private final GuardaDeAmbienteInter guarda;
+
+	private final AlcanceDoPerfil alcanceDoPerfil;
+
+	private final EscopoDoCondominio escopoDoCondominio;
+
+	private final TransactionTemplate transacao;
+
+	/** Um pedido por unidade de cada vez: dois cliques não criam duas recorrências. */
+	private final Map<Long, Object> travasPorUnidade = new ConcurrentHashMap<>();
+
+	@Override
+	public AutorizacaoPixAutomaticoDto ativar(Long idUnidade) {
+		Unidade unidade = unidade(idUnidade);
+		Long idCondominio = unidade.getCondominio().getId();
+		escopoDoCondominio.exigirAcesso(idCondominio);
+		Alcance alcance = alcanceDoPerfil.alcance();
+		Pessoa devedor = moradorDaUnidade(alcance.email(), unidade)
+				.orElseThrow(() -> new AcessoNegadoException(
+						"Só o morador cadastrado na unidade pode ativar o Pix Automático dela."));
+		String cpf = devedor.getCpf() == null ? "" : devedor.getCpf().replaceAll("\\D", "");
+		if (cpf.length() != 11 || devedor.getNomeCompleto() == null || devedor.getNomeCompleto().isBlank()) {
+			throw new IllegalArgumentException(
+					"Seu cadastro de morador precisa de nome e CPF para ativar o Pix Automático. Fale com o síndico.");
+		}
+
+		// Trava ANTES de qualquer chamada ao banco: unidade fora da lista liberada não escreve nada.
+		guarda.exigirUnidadeLiberada(unidade);
+		if (!banco.integrado(idCondominio)) {
+			throw new ContaBancariaNaoConfiguradaException(
+					"Este condomínio ainda não tem a conta do Banco Inter configurada.");
+		}
+
+		synchronized (travasPorUnidade.computeIfAbsent(idUnidade, id -> new Object())) {
+			AutorizacaoPixAutomatico vigente = autorizacaoRepository.findFirstByUnidadeIdOrderByIdDesc(idUnidade)
+					.filter(a -> a.getSituacao().ativa())
+					.orElse(null);
+			if (vigente != null && vigente.getSituacao() != SituacaoPixAutomaticoEnum.PENDENTE) {
+				return paraDto(vigente, alcance);
+			}
+
+			CobrancaOrdinaria referencia = cobrancaRepository.findFirstByUnidadeIdOrderByDataVencimentoDesc(idUnidade)
+					.filter(c -> c.getValor() != null && c.getValor() > 0)
+					.orElseThrow(() -> new PixAutomaticoIndisponivelException(
+							"A unidade ainda não tem cobrança da taxa para servir de referência ao Pix Automático."));
+
+			AutorizacaoPixAutomatico autorizacao = vigente != null ? vigente : new AutorizacaoPixAutomatico();
+			if (vigente == null) {
+				autorizacao.setUnidade(unidade);
+				autorizacao.setDevedor(devedor);
+				autorizacao.setContrato(contrato(unidade));
+				autorizacao.setValorMinimoRecebedor(BigDecimal.valueOf(referencia.getValor()).setScale(2,
+						java.math.RoundingMode.HALF_UP));
+				autorizacao.setDataInicial(dataInicial(referencia.getDataVencimento(), LocalDate.now()));
+				autorizacao.setSituacao(SituacaoPixAutomaticoEnum.PENDENTE);
+			}
+
+			// 1) location (fica registrada antes do passo seguinte: uma falha no meio é retomada, não duplicada)
+			if (autorizacao.getIdLocation() == null) {
+				autorizacao.setIdLocation(pixAutomatico.criarLocation(idCondominio));
+			}
+			autorizacao = salvar(autorizacao);
+
+			// 2) recorrência
+			String idRec = pixAutomatico.criarRecorrencia(idCondominio, new NovaRecorrencia(autorizacao.getIdLocation(),
+					OBJETO + " " + rotulo(unidade), autorizacao.getContrato(), cpf, devedor.getNomeCompleto().trim(),
+					autorizacao.getDataInicial(), autorizacao.getValorMinimoRecebedor()));
+			autorizacao.setIdRec(idRec);
+			autorizacao.setSituacao(SituacaoPixAutomaticoEnum.CRIADA);
+			autorizacao = salvar(autorizacao);
+
+			// 3) copia-e-cola: só vem no GET
+			try {
+				aplicar(autorizacao, pixAutomatico.consultarRecorrencia(idCondominio, idRec));
+				autorizacao = salvar(autorizacao);
+			} catch (RuntimeException e) {
+				log.warn("Recorrência {} criada, mas a consulta do copia-e-cola falhou; o acompanhamento busca depois.",
+						idRec, e);
+			}
+			return paraDto(autorizacao, alcance);
+		}
+	}
+
+	@Override
+	public AutorizacaoPixAutomaticoDto consultar(Long idUnidade) {
+		Unidade unidade = unidade(idUnidade);
+		escopoDoCondominio.exigirAcesso(unidade.getCondominio().getId());
+		Alcance alcance = alcanceDoPerfil.alcance();
+		exigirVisao(alcance, unidade);
+		AutorizacaoPixAutomatico autorizacao = autorizacaoRepository.findFirstByUnidadeIdOrderByIdDesc(idUnidade)
+				.orElseThrow(() -> new AutorizacaoPixAutomaticoNaoEncontradaException(
+						"A unidade ainda não pediu o Pix Automático."));
+		return paraDto(autorizacao, alcance);
+	}
+
+	@Override
+	public AutorizacaoPixAutomaticoDto cancelar(Long idUnidade) {
+		Unidade unidade = unidade(idUnidade);
+		Long idCondominio = unidade.getCondominio().getId();
+		escopoDoCondominio.exigirAcesso(idCondominio);
+		Alcance alcance = alcanceDoPerfil.alcance();
+		exigirVisao(alcance, unidade);
+		AutorizacaoPixAutomatico autorizacao = autorizacaoRepository.findFirstByUnidadeIdOrderByIdDesc(idUnidade)
+				.filter(a -> a.getSituacao().ativa())
+				.orElseThrow(() -> new PixAutomaticoIndisponivelException(
+						"A unidade não tem Pix Automático ativo para cancelar."));
+		guarda.exigirUnidadeLiberada(unidade);
+
+		if (autorizacao.getIdRec() == null) {
+			// Nunca chegou a existir recorrência no banco (só a location): encerra localmente.
+			autorizacao.setSituacao(SituacaoPixAutomaticoEnum.CANCELADA);
+		} else {
+			aplicar(autorizacao, pixAutomatico.cancelarRecorrencia(idCondominio, autorizacao.getIdRec()));
+			if (autorizacao.getSituacao() != SituacaoPixAutomaticoEnum.CANCELADA) {
+				log.warn("Inter respondeu ao cancelamento da recorrência {} com a situação {}.", autorizacao.getIdRec(),
+						autorizacao.getSituacao());
+			}
+		}
+		return paraDto(salvar(autorizacao), alcance);
+	}
+
+	@Override
+	public List<AutorizacaoPixAutomaticoDto> listar(Long idCondominio) {
+		Long escopo = escopoDoCondominio.restringir(idCondominio);
+		if (escopo == null) {
+			throw new IllegalArgumentException("Informe o condomínio.");
+		}
+		Alcance alcance = alcanceDoPerfil.alcance();
+		// A mais recente de cada unidade (a lista vem do id mais novo para o mais antigo).
+		Map<Long, AutorizacaoPixAutomatico> porUnidade = new LinkedHashMap<>();
+		for (AutorizacaoPixAutomatico a : autorizacaoRepository.findByUnidadeCondominioIdOrderByIdDesc(escopo)) {
+			porUnidade.putIfAbsent(a.getUnidade().getId(), a);
+		}
+		List<AutorizacaoPixAutomaticoDto> resultado = new ArrayList<>();
+		for (AutorizacaoPixAutomatico a : porUnidade.values()) {
+			if (alcance.amplo() && !alcance.apenasProprio() || alcance.unidades().contains(a.getUnidade().getId())) {
+				resultado.add(paraDto(a, alcance));
+			}
+		}
+		return resultado;
+	}
+
+	@Override
+	public int acompanhar() {
+		int mudancas = 0;
+		for (AutorizacaoPixAutomatico autorizacao : autorizacaoRepository.findBySituacaoInAndIdRecIsNotNull(ACOMPANHADAS)) {
+			Long idCondominio = autorizacao.getUnidade().getCondominio().getId();
+			try {
+				SituacaoPixAutomaticoEnum antes = autorizacao.getSituacao();
+				aplicar(autorizacao, pixAutomatico.consultarRecorrencia(idCondominio, autorizacao.getIdRec()));
+				autorizacao.setDataUltimaConsultaBanco(LocalDateTime.now());
+				salvar(autorizacao);
+				if (antes != autorizacao.getSituacao()) {
+					mudancas++;
+					log.info("Pix Automático da unidade {}: {} -> {}", autorizacao.getUnidade().getId(), antes,
+							autorizacao.getSituacao());
+				}
+			} catch (RuntimeException e) {
+				log.warn("Falha ao acompanhar a recorrência {}: {}", autorizacao.getIdRec(), e.getMessage());
+			}
+		}
+		return mudancas;
+	}
+
+	// ------------------------------------------------------------------ regras
+
+	/** Ex.: {@code COND1-UN1203} ou {@code COND1-BA-UN101}; no máximo 35 caracteres (limite do Inter). */
+	static String contrato(Unidade unidade) {
+		String bloco = unidade.getBloco() == null ? "" : unidade.getBloco().replaceAll("[^A-Za-z0-9]", "");
+		String numero = unidade.getNumero().replaceAll("[^A-Za-z0-9]", "");
+		String contrato = "COND" + unidade.getCondominio().getId() + (bloco.isEmpty() ? "" : "-B" + bloco) + "-UN"
+				+ numero;
+		return contrato.length() <= InterPixAutomaticoClient.TAMANHO_MAXIMO_DE_TEXTO ? contrato
+				: contrato.substring(0, InterPixAutomaticoClient.TAMANHO_MAXIMO_DE_TEXTO);
+	}
+
+	/**
+	 * Primeiro vencimento coberto: o dia de vencimento da cobrança de referência, no primeiro mês
+	 * que ainda dá tempo (o Bacen exige a cobrança enviada pelo menos 2 dias antes; aqui, folga de 10).
+	 */
+	static LocalDate dataInicial(LocalDate vencimentoDeReferencia, LocalDate hoje) {
+		LocalDate data = vencimentoDeReferencia;
+		while (!data.isAfter(hoje.plusDays(10))) {
+			data = data.plusMonths(1);
+		}
+		return data;
+	}
+
+	private static String rotulo(Unidade unidade) {
+		String bloco = unidade.getBloco() == null ? "" : unidade.getBloco().trim();
+		return bloco.isEmpty() ? unidade.getNumero() : bloco + " " + unidade.getNumero();
+	}
+
+	private void aplicar(AutorizacaoPixAutomatico autorizacao, InterRecorrencia recorrencia) {
+		SituacaoPixAutomaticoEnum situacao = SituacaoPixAutomaticoEnum.doBanco(recorrencia.status());
+		if (situacao != null) {
+			autorizacao.setSituacao(situacao);
+		}
+		if (recorrencia.pixCopiaECola() != null) {
+			autorizacao.setPixCopiaECola(recorrencia.pixCopiaECola());
+		}
+	}
+
+	private Unidade unidade(Long idUnidade) {
+		return unidadeRepository.findById(idUnidade)
+				.orElseThrow(() -> new UnidadeNaoEncontradaException("Unidade " + idUnidade + " não encontrada."));
+	}
+
+	/** O cadastro de morador de quem pede, nesta unidade (pelo e-mail do login). */
+	private java.util.Optional<Pessoa> moradorDaUnidade(String email, Unidade unidade) {
+		if (email == null || email.isBlank()) {
+			return java.util.Optional.empty();
+		}
+		return pessoaRepository.findByEmailIgnoreCase(email).stream()
+				.filter(p -> p.getUnidade() != null && p.getUnidade().getId().equals(unidade.getId()))
+				.findFirst();
+	}
+
+	private void exigirVisao(Alcance alcance, Unidade unidade) {
+		if (!alcance.podeVer(unidade.getId()) && !(alcance.amplo() && !alcance.apenasProprio())) {
+			throw new AcessoNegadoException("Você só pode ver o Pix Automático da sua própria unidade.");
+		}
+	}
+
+	private AutorizacaoPixAutomatico salvar(AutorizacaoPixAutomatico autorizacao) {
+		return transacao.execute(status -> autorizacaoRepository.save(autorizacao));
+	}
+
+	private AutorizacaoPixAutomaticoDto paraDto(AutorizacaoPixAutomatico a, Alcance alcance) {
+		boolean ativa = a.getSituacao().ativa();
+		boolean podeCancelar = ativa && (alcance.amplo() || alcance.unidades().contains(a.getUnidade().getId())
+				|| moradorDaUnidade(alcance.email(), a.getUnidade()).isPresent());
+		String copiaECola = a.getSituacao() == SituacaoPixAutomaticoEnum.CRIADA ? a.getPixCopiaECola() : null;
+		return new AutorizacaoPixAutomaticoDto(a.getId(), a.getUnidade().getId(), rotulo(a.getUnidade()),
+				a.getSituacao(), copiaECola, a.getValorMinimoRecebedor(), a.getDataInicial(), a.getDataCadastro(),
+				a.getDataAtualizacao(), podeCancelar);
+	}
+
+}

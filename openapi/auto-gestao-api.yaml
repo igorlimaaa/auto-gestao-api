@@ -43,6 +43,13 @@ tags:
     description: >
       Saldo da conta-corrente do condomínio no Banco Inter (somente leitura). Dado financeiro
       sensível: exige a permissão `SALDO_LER`, concedida só ao síndico.
+  - name: PixAutomatico
+    description: >
+      Pix Automático (Jornada 2) da taxa condominial. O morador ativa para a própria unidade: o
+      sistema cria a recorrência no Banco Inter e devolve o copia-e-cola, que ele autoriza no app do
+      banco dele. Ativar exige ser o morador cadastrado na unidade (o CPF dele vai como devedor);
+      ver e cancelar, o morador da unidade ou síndico/administrador. Desligado por padrão; fora do
+      sandbox, só opera para as unidades liberadas na configuração (409 nas demais).
 paths:
   /condominio:
     get:
@@ -1220,6 +1227,142 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ListaDeErros"
+  /unidade/{idUnidade}/pix-automatico:
+    parameters:
+      - name: idUnidade
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+    post:
+      tags: [PixAutomatico]
+      operationId: ativarPixAutomatico
+      summary: Ativa o Pix Automático da unidade (morador).
+      description: >
+        Exige a permissão `COBRANCA_LER` e ser o morador cadastrado na unidade (achado pelo e-mail
+        do login), com nome e CPF no cadastro. Cria a location e a recorrência no Banco Inter
+        (mensal, valor variável com mínimo igual à última taxa da unidade) e devolve o copia-e-cola.
+        Se já houver uma autorização ativa, devolve a mesma, sem nova chamada ao banco.
+      responses:
+        "200":
+          description: A autorização (nova ou a vigente), com o copia-e-cola enquanto aguarda o morador.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AutorizacaoPixAutomatico"
+        "400":
+          $ref: "#/components/responses/DadosInvalidos"
+        "403":
+          description: Quem pede não é morador desta unidade.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListaDeErros"
+        "404":
+          $ref: "#/components/responses/NaoEncontrado"
+        "409":
+          description: >
+            Pix Automático indisponível para a unidade (desligado, unidade não liberada, sem cobrança de
+            referência) ou condomínio sem conta do Inter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListaDeErros"
+        "502":
+          description: O Banco Inter não respondeu.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListaDeErros"
+    get:
+      tags: [PixAutomatico]
+      operationId: consultarPixAutomatico
+      summary: Situação do Pix Automático da unidade.
+      description: >
+        Exige `COBRANCA_LER`; o morador da unidade ou síndico/administrador. Devolve a autorização
+        mais recente (vigente ou a última encerrada) como gravada no sistema — o job de
+        acompanhamento atualiza a situação a partir do banco.
+      responses:
+        "200":
+          description: A autorização mais recente.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AutorizacaoPixAutomatico"
+        "403":
+          description: O perfil não alcança esta unidade.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListaDeErros"
+        "404":
+          $ref: "#/components/responses/NaoEncontrado"
+    delete:
+      tags: [PixAutomatico]
+      operationId: cancelarPixAutomatico
+      summary: Cancela o Pix Automático da unidade.
+      description: >
+        Exige `COBRANCA_LER`; o morador da unidade ou síndico/administrador. Cancela no Banco Inter a
+        recorrência ativa (`PATCH /pix/v2/rec` com `CANCELADA`).
+      responses:
+        "200":
+          description: A autorização, já cancelada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AutorizacaoPixAutomatico"
+        "403":
+          description: O perfil não alcança esta unidade.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListaDeErros"
+        "404":
+          $ref: "#/components/responses/NaoEncontrado"
+        "409":
+          description: A unidade não tem Pix Automático ativo, ou ele está indisponível.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListaDeErros"
+        "502":
+          description: O Banco Inter não respondeu.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListaDeErros"
+  /pix-automatico:
+    get:
+      tags: [PixAutomatico]
+      operationId: listarPixAutomatico
+      summary: Situação do Pix Automático por unidade do condomínio.
+      description: >
+        Exige `COBRANCA_LER`. Síndico/administrador veem todas as unidades que já pediram; o morador,
+        só a própria. Sem `idCondominio`, vale o do perfil ativo.
+      parameters:
+        - name: idCondominio
+          in: query
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: A autorização mais recente de cada unidade.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AutorizacaoPixAutomatico"
+        "400":
+          $ref: "#/components/responses/DadosInvalidos"
+        "403":
+          description: Outro condomínio.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListaDeErros"
 components:
   responses:
     DadosInvalidos:
@@ -1241,6 +1384,44 @@ components:
           schema:
             $ref: "#/components/schemas/ListaDeErros"
   schemas:
+    AutorizacaoPixAutomatico:
+      type: object
+      required: [id, idUnidade, situacao, podeCancelar]
+      properties:
+        id:
+          type: integer
+          format: int64
+        idUnidade:
+          type: integer
+          format: int64
+        rotuloDaUnidade:
+          type: string
+        situacao:
+          type: string
+          enum: [PENDENTE, CRIADA, APROVADA, REJEITADA, EXPIRADA, CANCELADA]
+          description: >
+            PENDENTE (pedido em andamento), CRIADA (aguardando o morador autorizar no app do banco),
+            APROVADA, REJEITADA, EXPIRADA ou CANCELADA.
+        pixCopiaECola:
+          type: string
+          description: Só enquanto a situação é CRIADA. É o mesmo conteúdo do QR Code.
+        valorMinimoRecebedor:
+          type: number
+          format: double
+          description: Valor mínimo que o morador pode definir como teto ao autorizar.
+        dataInicial:
+          type: string
+          format: date
+          description: Primeiro vencimento coberto.
+        dataCadastro:
+          type: string
+          format: date-time
+        dataAtualizacao:
+          type: string
+          format: date-time
+        podeCancelar:
+          type: boolean
+          description: Quem pede pode cancelar, e a autorização está ativa.
     SaldoBancario:
       type: object
       required: [idCondominio, disponivel, bloqueado, consultadoEm]

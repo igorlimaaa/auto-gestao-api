@@ -21,6 +21,9 @@ public interface CobrancaOrdinariaRepository
 
 	Optional<CobrancaOrdinaria> findByUnidadeIdAndCompetencia(Long idUnidade, LocalDate competencia);
 
+	/** A cobrança de vencimento mais recente da unidade — referência de valor e dia do Pix Automático. */
+	Optional<CobrancaOrdinaria> findFirstByUnidadeIdOrderByDataVencimentoDesc(Long idUnidade);
+
 	/**
 	 * Cobranças que vieram do banco e ainda podem mudar de situação — as que o job horário
 	 * reconsulta. Pagas e canceladas/expiradas saem do filtro, então o volume cai sozinho.

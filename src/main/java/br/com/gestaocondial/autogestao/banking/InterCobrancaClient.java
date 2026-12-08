@@ -128,7 +128,8 @@ public class InterCobrancaClient {
 		return saldo;
 	}
 
-	private <T> T executar(Long idCondominio, java.util.function.Function<RestClient, T> chamada) {
+	/** Chamada autenticada com o token e o mTLS do condomínio; usada também pelo {@link InterPixAutomaticoClient}. */
+	<T> T executar(Long idCondominio, java.util.function.Function<RestClient, T> chamada) {
 		try {
 			return chamarComToken(idCondominio, chamada);
 		} catch (RestClientResponseException e) {

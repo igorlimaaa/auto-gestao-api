@@ -15,6 +15,8 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 
 import br.com.gestaocondial.autogestao.exception.AcessoNegadoException;
+import br.com.gestaocondial.autogestao.exception.AutorizacaoPixAutomaticoNaoEncontradaException;
+import br.com.gestaocondial.autogestao.exception.PixAutomaticoIndisponivelException;
 import br.com.gestaocondial.autogestao.exception.AreaComumJaExisteException;
 import br.com.gestaocondial.autogestao.exception.AreaComumNaoEncontradaException;
 import br.com.gestaocondial.autogestao.exception.ConflitoDeAgendaException;
@@ -54,7 +56,7 @@ public class GlobalExceptionHandler {
 	@ExceptionHandler({ CondominioNaoEncontradoException.class, UnidadeNaoEncontradaException.class,
 			PessoaNaoEncontradaException.class, TaxaExtraNaoEncontradaException.class,
 			CobrancaOrdinariaNaoEncontradaException.class, AreaComumNaoEncontradaException.class,
-			EventoNaoEncontradoException.class })
+			EventoNaoEncontradoException.class, AutorizacaoPixAutomaticoNaoEncontradaException.class })
 	public ResponseEntity<ListaDeErrosOutputDto> handleNaoEncontrado(RuntimeException ex) {
 		return resposta(null, ex.getMessage(), HttpStatus.NOT_FOUND);
 	}
@@ -88,7 +90,7 @@ public class GlobalExceptionHandler {
 
 	/** Área ocupada no horário, ou operação que não cabe na situação atual do evento. */
 	@ExceptionHandler({ ConflitoDeAgendaException.class, SituacaoDoEventoInvalidaException.class,
-			ContaBancariaNaoConfiguradaException.class })
+			ContaBancariaNaoConfiguradaException.class, PixAutomaticoIndisponivelException.class })
 	public ResponseEntity<ListaDeErrosOutputDto> handleConflitoDeAgenda(RuntimeException ex) {
 		return resposta(null, ex.getMessage(), HttpStatus.CONFLICT);
 	}
