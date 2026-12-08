@@ -215,7 +215,14 @@ só foi testada com mocks).
   erro e aviso na tela para morador e gestão. Falha temporária no `PUT` é retomada na rodada seguinte com o
   mesmo txid. Competência que já tem boleto importado não é cobrada pelo Pix (seria em dobro), e boleto
   importado de competência já cobrada pelo Pix vira pendência `COMPETENCIA_DUPLICADA` (nunca sobrescreve).
-  Taxas extras **não** entram na cobr. A sincronização dos boletos ignora as cobranças `PIX_AUTOMATICO`.
+  **Taxas extras entram na cobr** (V18, `vl_taxas_extras_pix_automatico`): só com `Condominio.possuiTaxaExtra`;
+  cada `TaxaExtra` é o valor por unidade, em `numeroParcelas` parcelas (sem parcelas = única) cobradas em
+  meses seguidos a partir do mês **seguinte** ao do cadastro (a última absorve o arredondamento); o desconto
+  da unidade vale só para a taxa ordinária. **Retentativa** (`POST /pix/v2/cobr/{txid}/retentativa/{data}`):
+  débito recusado com a cobr ainda `ATIVA` e código que não encerra a cobr (os 11 que o Bacen diz que
+  encerram ficam de fora) ganha nova tentativa no dia seguinte — até 3, datas distintas, até 7 dias corridos
+  do vencimento original (`nr_retentativas`/`dt_ultima_retentativa`, V18). O banco recusar a retentativa
+  (4xx) encerra as tentativas daquela cobr. A sincronização dos boletos ignora as cobranças `PIX_AUTOMATICO`.
   Trava otimista (`@Version`) na `tb_cobranca_ordinaria`. O recebedor vem de `agencia` (padrão `0001`) e
   `conta-corrente` no `credenciais.properties` do condomínio — sem `conta-corrente`, a cobr não é criada.
 - **Aumento da taxa**: o `valorMinimoRecebedor` não pode ser revisado no banco (o `PATCH /rec` do Bacen

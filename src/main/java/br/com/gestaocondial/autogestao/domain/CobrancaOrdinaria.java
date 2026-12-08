@@ -127,6 +127,18 @@ public class CobrancaOrdinaria {
 	@Column(name = "nr_tentativas_pix_automatico", nullable = false)
 	private int tentativasPixAutomatico;
 
+	/** Retentativas de débito já pedidas ao banco (no máximo 3). */
+	@Column(name = "nr_retentativas_pix_automatico", nullable = false)
+	private int retentativasPixAutomatico;
+
+	/** Data de liquidação pedida na última retentativa; a próxima tem que ser posterior. */
+	@Column(name = "dt_ultima_retentativa_pix_automatico")
+	private LocalDate dataUltimaRetentativaPixAutomatico;
+
+	/** Quanto do valor da cobr veio das parcelas de taxas extras da competência. */
+	@Column(name = "vl_taxas_extras_pix_automatico")
+	private Double valorTaxasExtrasPixAutomatico;
+
 	/** Motivo da última falha ou do desfazimento. Nunca carrega corpo de resposta do banco. */
 	@Column(name = "ds_falha_pix_automatico", length = 200)
 	private String falhaPixAutomatico;
