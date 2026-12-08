@@ -21,6 +21,7 @@ import br.com.gestaocondial.autogestao.domain.CobrancaOrdinaria;
 import br.com.gestaocondial.autogestao.domain.Condominio;
 import br.com.gestaocondial.autogestao.domain.Unidade;
 import br.com.gestaocondial.autogestao.enumeration.MotivoDePendenciaEnum;
+import br.com.gestaocondial.autogestao.enumeration.OrigemCobrancaEnum;
 import br.com.gestaocondial.autogestao.exception.CondominioNaoEncontradoException;
 import br.com.gestaocondial.autogestao.repository.CobrancaBancoPendenteRepository;
 import br.com.gestaocondial.autogestao.repository.CobrancaOrdinariaRepository;
@@ -188,6 +189,10 @@ public class SincronizacaoBancariaImpl implements SincronizacaoBancariaService {
 			cobranca = localizacao.cobranca();
 			vincular(cobranca, item);
 		} else {
+			if (cobranca.getOrigemCobranca() == OrigemCobrancaEnum.PIX_AUTOMATICO) {
+				// O boleto foi cancelado de propósito: quem manda agora é a cobr do Pix Automático.
+				return new Resultado(true, null);
+			}
 			completarImutaveis(cobranca, item);
 			if (jaResolvida(cobranca)) {
 				// Paga, cancelada ou expirada: nada mais muda no banco. Regravar só moveria o
@@ -306,7 +311,7 @@ public class SincronizacaoBancariaImpl implements SincronizacaoBancariaService {
 
 	private void atualizarMutaveis(CobrancaOrdinaria cobranca, InterCobranca item) {
 		InterCobranca.Cobranca dados = item.cobranca();
-		if (dados == null) {
+		if (dados == null || cobranca.getOrigemCobranca() == OrigemCobrancaEnum.PIX_AUTOMATICO) {
 			return;
 		}
 		cobranca.setSituacaoBanco(dados.situacao());

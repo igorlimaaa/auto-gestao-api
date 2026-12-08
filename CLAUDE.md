@@ -168,8 +168,9 @@ As cobranças nascem no Inter (recorrência criada lá). Este serviço só **con
 
 ## Pix Automático (Jornada 2)
 
-Primeira integração de **escrita** com o Inter (location + recorrência). Ainda sem cobrança (`cobr`):
-a recorrência sozinha não debita nada. Resultados reais em `docs/pix-automatico-sandbox.md`.
+Primeira integração de **escrita** com o Inter: location + recorrência (adesão) e, com a recorrência
+aprovada, a cobrança do mês (`cobr`) no lugar do boleto. Resultados reais em
+`docs/pix-automatico-sandbox.md` (a `cobr` e o cancelamento de boleto ainda só foram testados com mocks).
 
 - **Flag** `banking.inter.pix-automatico.habilitado`: `false` em todo profile. Ligam: `hml`
   (sandbox, `./credenciais-inter-hml`) e `pix-producao-local` (produção, **só na máquina local**, só a
@@ -198,6 +199,22 @@ a recorrência sozinha não debita nada. Resultados reais em `docs/pix-automatic
 - **Acompanhamento** (`AcompanhamentoPixAutomaticoJob`, a cada 30 min, só com a flag ligada):
   reconsulta `CRIADA`/`APROVADA` e atualiza a situação (aprovação, recusa, expiração, cancelamento
   pelo pagador). Webhook fica para depois.
+- **Cobrança do mês** (`CobrancaPixAutomaticoImpl`, `CobrancaPixAutomaticoJob` de hora em hora, minuto
+  20, V17): para unidade com autorização `APROVADA`, o boleto importado que vence entre D-n
+  (`banking.inter.pix-automatico.dias-antes-do-vencimento`, padrão 7) e D-2 vira uma `cobr`
+  (`PUT /pix/v2/cobr/{txid}`) com o mesmo valor e vencimento. **O registro é o mesmo** da competência
+  (nada duplica na tela): muda `origemCobranca` para `PIX_AUTOMATICO` quando o boleto é cancelado.
+  Etapas (`EtapaPixAutomaticoEnum`, gravadas antes de cada chamada, retomadas na rodada seguinte):
+  `AGENDANDO` → `AGUARDANDO_ACEITE` → `CANCELANDO_BOLETO` → `ATIVA` → `PAGA`. **O boleto só é cancelado
+  com a cobr `ATIVA`** (`POST /cobranca/v3/cobrancas/{codigo}/cancelar`, escopo `boleto-cobranca.write`,
+  como no SDK), e só depois de conferir que não foi pago. Cobr não aceita, ou boleto que não cancela,
+  até a véspera do vencimento → a cobr é cancelada (`DESFEITA`) e o boleto vale. Banco recusa a cobr →
+  `FALHOU`, boleto vale. Cobr sem pagamento depois da troca → `NAO_PAGA` (log de erro; o síndico emite
+  outro boleto). txid = `GCPA` + id da unidade (15 dígitos) + `C` + `AAAAMM`: repetir o `PUT` nunca cria
+  a segunda cobr do mês. A sincronização dos boletos ignora as cobranças `PIX_AUTOMATICO`, e a API
+  esconde linha digitável/Pix/PDF delas. Trava otimista (`@Version`) na `tb_cobranca_ordinaria`, que os
+  dois jobs gravam. O recebedor vem de `agencia` (padrão `0001`) e `conta-corrente` no
+  `credenciais.properties` do condomínio — sem `conta-corrente`, a cobr não é criada.
 - **Credenciais HML**: `credenciais-inter-hml/<id>/` (no `.gitignore`). Nunca misturar com as de prod.
 - **Testes reais (opt-in)**: sandbox `INTER_PIX_SANDBOX_DIR`; produção só leitura
   `INTER_PIX_PRODUCAO_LEITURA_DIR`; produção escrita só 1203 `INTER_PIX_1203_DIR` (hash do CPF

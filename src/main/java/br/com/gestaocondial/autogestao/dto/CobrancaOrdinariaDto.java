@@ -3,6 +3,8 @@ package br.com.gestaocondial.autogestao.dto;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
+import br.com.gestaocondial.autogestao.enumeration.EtapaPixAutomaticoEnum;
+import br.com.gestaocondial.autogestao.enumeration.OrigemCobrancaEnum;
 import br.com.gestaocondial.autogestao.enumeration.SituacaoCobrancaEnum;
 
 import lombok.AllArgsConstructor;
@@ -33,6 +35,12 @@ public class CobrancaOrdinariaDto {
 
 	/** Calculado pelo service: há boleto a abrir e o perfil da requisição pode vê-lo. */
 	private Boolean podeVerBoleto;
+
+	/** BOLETO, ou PIX_AUTOMATICO depois que o boleto do mês foi trocado pela cobr. */
+	private OrigemCobrancaEnum origemCobranca;
+
+	/** Passo da troca pelo Pix Automático; nulo quando a unidade não entrou nela. */
+	private EtapaPixAutomaticoEnum etapaPixAutomatico;
 
 	/** Calculada pelo service a partir de {@code dataPagamento}/{@code dataVencimento}. */
 	private SituacaoCobrancaEnum situacao;

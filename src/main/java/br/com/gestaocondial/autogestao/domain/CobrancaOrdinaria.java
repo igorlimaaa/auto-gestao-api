@@ -7,12 +7,19 @@ import static jakarta.persistence.GenerationType.IDENTITY;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+
+import br.com.gestaocondial.autogestao.enumeration.EtapaPixAutomaticoEnum;
+import br.com.gestaocondial.autogestao.enumeration.OrigemCobrancaEnum;
 
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -98,6 +105,40 @@ public class CobrancaOrdinaria {
 
 	@Column(name = "dt_cadastro", nullable = false)
 	private LocalDateTime dataCadastro;
+
+	/** BOLETO até a troca pelo Pix Automático estar concluída (boleto cancelado no banco). */
+	@Enumerated(EnumType.STRING)
+	@Column(name = "ds_origem_cobranca", nullable = false, length = 20)
+	private OrigemCobrancaEnum origemCobranca = OrigemCobrancaEnum.BOLETO;
+
+	/** Passo da troca do boleto pela cobr do Pix Automático; nulo se a unidade não entrou nela. */
+	@Enumerated(EnumType.STRING)
+	@Column(name = "ds_etapa_pix_automatico", length = 30)
+	private EtapaPixAutomaticoEnum etapaPixAutomatico;
+
+	/** txid da cobr ({@code PUT /pix/v2/cobr/{txid}}) — determinístico por unidade, competência e tentativa. */
+	@Column(name = "ds_txid_pix_automatico", length = 35, unique = true)
+	private String txidPixAutomatico;
+
+	/** Situação da cobr como o banco informa (CRIADA, ATIVA, CONCLUIDA, REJEITADA, CANCELADA, EXPIRADA). */
+	@Column(name = "ds_situacao_cobr", length = 20)
+	private String situacaoCobr;
+
+	@Column(name = "nr_tentativas_pix_automatico", nullable = false)
+	private int tentativasPixAutomatico;
+
+	/** Motivo da última falha ou do desfazimento. Nunca carrega corpo de resposta do banco. */
+	@Column(name = "ds_falha_pix_automatico", length = 200)
+	private String falhaPixAutomatico;
+
+	@ManyToOne(fetch = FetchType.LAZY)
+	@JoinColumn(name = "id_autorizacao_pix_automatico")
+	private AutorizacaoPixAutomatico autorizacaoPixAutomatico;
+
+	/** Trava otimista: o job dos boletos e o do Pix Automático gravam a mesma linha. */
+	@Version
+	@Column(name = "nr_versao", nullable = false)
+	private Long versao;
 
 	@PrePersist
 	protected void aoPersistir() {

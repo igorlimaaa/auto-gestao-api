@@ -15,7 +15,8 @@ import lombok.RequiredArgsConstructor;
  * Localiza as credenciais Inter de um condomínio. Layout esperado, montado como volume na VPS:
  *
  * <pre>
- * &lt;diretorio-credenciais&gt;/&lt;idCondominio&gt;/credenciais.properties   (client-id, client-secret)
+ * &lt;diretorio-credenciais&gt;/&lt;idCondominio&gt;/credenciais.properties   (client-id, client-secret;
+ *                                                                       opcionais: agencia, conta-corrente)
  * &lt;diretorio-credenciais&gt;/&lt;idCondominio&gt;/certificado.crt
  * &lt;diretorio-credenciais&gt;/&lt;idCondominio&gt;/chave.key                  (PKCS#8, PEM)
  * </pre>
@@ -49,7 +50,12 @@ public class CredenciaisInterProvider {
 			throw new InterApiException("credenciais.properties do condomínio " + idCondominio
 					+ " precisa de client-id e client-secret.");
 		}
-		return Optional.of(new CredencialInter(clientId.trim(), clientSecret.trim(), certificado, chave));
+		return Optional.of(new CredencialInter(clientId.trim(), clientSecret.trim(), certificado, chave,
+				textoOuNulo(credenciais.getProperty("agencia")), textoOuNulo(credenciais.getProperty("conta-corrente"))));
+	}
+
+	private static String textoOuNulo(String valor) {
+		return valor == null || valor.isBlank() ? null : valor.trim();
 	}
 
 }

@@ -12,6 +12,7 @@ import br.com.gestaocondial.autogestao.banking.SituacoesDoBanco;
 import br.com.gestaocondial.autogestao.config.AlcanceDoPerfil;
 import br.com.gestaocondial.autogestao.dto.CobrancaBancoPendenteDto;
 import br.com.gestaocondial.autogestao.dto.CobrancaOrdinariaDto;
+import br.com.gestaocondial.autogestao.enumeration.OrigemCobrancaEnum;
 import br.com.gestaocondial.autogestao.enumeration.SituacaoCobrancaEnum;
 import br.com.gestaocondial.autogestao.exception.AcessoNegadoException;
 import br.com.gestaocondial.autogestao.exception.CobrancaOrdinariaNaoEncontradaException;
@@ -104,12 +105,19 @@ public class CobrancaOrdinariaImpl implements CobrancaOrdinariaService {
 		SituacaoCobrancaEnum situacao = calcularSituacao(cobranca);
 		dto.setSituacao(situacao);
 		dto.setPodeVerBoleto(boletoDisponivel(cobranca, situacao) && alcance.podeVer(cobranca.getUnidade().getId()));
+		if (cobranca.getOrigemCobranca() == OrigemCobrancaEnum.PIX_AUTOMATICO) {
+			// O boleto foi cancelado no banco: linha digitável e Pix dele não valem mais.
+			dto.setLinhaDigitavel(null);
+			dto.setCodigoBarras(null);
+			dto.setPixCopiaCola(null);
+		}
 		return dto;
 	}
 
 	/** Há boleto a abrir: veio do banco e ainda está em aberto (nem paga, nem cancelada). */
 	static boolean boletoDisponivel(CobrancaOrdinaria cobranca, SituacaoCobrancaEnum situacao) {
 		return cobranca.getCodigoSolicitacao() != null
+				&& cobranca.getOrigemCobranca() != OrigemCobrancaEnum.PIX_AUTOMATICO
 				&& (situacao == SituacaoCobrancaEnum.PENDENTE || situacao == SituacaoCobrancaEnum.INADIMPLENTE);
 	}
 

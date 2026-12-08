@@ -1852,6 +1852,23 @@ components:
             Calculada no servidor: PAGO quando há `dataPagamento`; CANCELADA quando o banco
             informa cancelada ou expirada; INADIMPLENTE quando o vencimento passou sem
             pagamento; PENDENTE nos demais casos.
+        origemCobranca:
+          type: string
+          readOnly: true
+          enum: [BOLETO, PIX_AUTOMATICO]
+          description: >
+            BOLETO (padrão) ou PIX_AUTOMATICO — a unidade tem Pix Automático aprovado e o boleto do mês
+            foi trocado pela cobrança recorrente no banco (o débito é agendado no banco do morador). Em
+            PIX_AUTOMATICO não há boleto: `linhaDigitavel`, `codigoBarras` e `pixCopiaCola` vêm vazios.
+        etapaPixAutomatico:
+          type: string
+          readOnly: true
+          enum: [AGENDANDO, AGUARDANDO_ACEITE, CANCELANDO_BOLETO, ATIVA, PAGA, DESFEITA, FALHOU, NAO_PAGA]
+          description: >
+            Passo da troca do boleto pela cobrança do Pix Automático; ausente quando a unidade não entrou
+            nela. Até ATIVA o boleto continua valendo. DESFEITA/FALHOU: a troca não aconteceu e o boleto
+            vale. NAO_PAGA: a cobrança do Pix não foi paga depois do cancelamento do boleto — é preciso
+            emitir outro boleto.
     CobrancaBancoPendente:
       type: object
       description: Cobrança emitida no banco que não virou cobrança no sistema.

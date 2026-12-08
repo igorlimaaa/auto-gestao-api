@@ -2,6 +2,7 @@ package br.com.gestaocondial.autogestao.banking;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Optional;
 
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -31,6 +32,11 @@ public class InterPixAutomaticoClient {
 	private final InterCobrancaClient cliente;
 
 	private final InterProperties propriedades;
+
+	private final CredenciaisInterProvider credenciais;
+
+	/** Agência única do Inter, usada quando o credenciais.properties não informa outra. */
+	static final String AGENCIA_INTER = "0001";
 
 	/** {@code POST /pix/v2/locrec} — a location do QR da recorrência. */
 	public Long criarLocation(Long idCondominio) {
@@ -92,6 +98,79 @@ public class InterPixAutomaticoClient {
 		return resposta;
 	}
 
+	/**
+	 * {@code PUT /pix/v2/cobr/{txid}} — a cobrança do mês dentro da recorrência. O txid é escolhido por
+	 * quem cobra e o {@code PUT} é idempotente nele: repetir com o mesmo txid não cria uma segunda.
+	 */
+	public InterCobrancaRecorrente criarCobranca(Long idCondominio, String txid, NovaCobranca nova) {
+		exigirHabilitado();
+		CredencialInter credencial = credenciais.buscar(idCondominio).orElseThrow(() -> new InterApiException(
+				"Condomínio " + idCondominio + " não tem credenciais do Banco Inter configuradas."));
+		if (credencial.contaCorrente() == null) {
+			throw new InterApiException("credenciais.properties do condomínio " + idCondominio
+					+ " precisa de conta-corrente (recebedor da cobrança do Pix Automático).");
+		}
+		CorpoDaCobranca corpo = new CorpoDaCobranca(nova.idRec(), nova.infoAdicional(),
+				new CalendarioDaCobranca(nova.dataDeVencimento().toString()),
+				new ValorDaCobranca(nova.valor().setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()), true,
+				new Recebedor(credencial.agencia() == null ? AGENCIA_INTER : credencial.agencia(),
+						credencial.contaCorrente(), "CORRENTE"));
+		InterCobrancaRecorrente resposta = cliente.executar(idCondominio, c -> c.put()
+				.uri("/pix/v2/cobr/{txid}", txid)
+				.contentType(MediaType.APPLICATION_JSON)
+				.body(corpo)
+				.retrieve()
+				.body(InterCobrancaRecorrente.class));
+		if (resposta == null || resposta.status() == null) {
+			throw new InterApiException("O Banco Inter não confirmou a cobrança do Pix Automático.");
+		}
+		return resposta;
+	}
+
+	/** {@code GET /pix/v2/cobr/{txid}}; vazio se o banco não a conhece (404). Leitura: não exige a flag. */
+	public Optional<InterCobrancaRecorrente> consultarCobranca(Long idCondominio, String txid) {
+		try {
+			return Optional.ofNullable(cliente.executar(idCondominio, c -> c.get()
+					.uri("/pix/v2/cobr/{txid}", txid)
+					.retrieve()
+					.body(InterCobrancaRecorrente.class)));
+		} catch (InterApiException e) {
+			if (Integer.valueOf(404).equals(e.getStatusHttp())) {
+				return Optional.empty();
+			}
+			throw e;
+		}
+	}
+
+	/** {@code PATCH /pix/v2/cobr/{txid}} com {@code status=CANCELADA}. Só antes da data de liquidação. */
+	public InterCobrancaRecorrente cancelarCobranca(Long idCondominio, String txid) {
+		exigirHabilitado();
+		InterCobrancaRecorrente resposta = cliente.executar(idCondominio, c -> c.patch()
+				.uri("/pix/v2/cobr/{txid}", txid)
+				.contentType(MediaType.APPLICATION_JSON)
+				.body(new Cancelamento("CANCELADA"))
+				.retrieve()
+				.body(InterCobrancaRecorrente.class));
+		if (resposta == null) {
+			throw new InterApiException("O Banco Inter não confirmou o cancelamento da cobrança do Pix Automático.");
+		}
+		return resposta;
+	}
+
+	/**
+	 * {@code POST /cobranca/v3/cobrancas/{codigoSolicitacao}/cancelar} (escopo {@code boleto-cobranca.write},
+	 * como no SDK inter-co/pj-sdk-java). Irreversível: só é chamado depois que a cobr foi aceita.
+	 */
+	public void cancelarBoleto(Long idCondominio, String codigoSolicitacao, String motivo) {
+		exigirHabilitado();
+		cliente.executar(idCondominio, c -> c.post()
+				.uri("/cobranca/v3/cobrancas/{codigo}/cancelar", codigoSolicitacao)
+				.contentType(MediaType.APPLICATION_JSON)
+				.body(new CancelamentoDeBoleto(motivo))
+				.retrieve()
+				.toBodilessEntity());
+	}
+
 	private void exigirHabilitado() {
 		if (!propriedades.pixAutomaticoHabilitado()) {
 			throw new IllegalStateException("Pix Automático desabilitado: nenhuma escrita no banco.");
@@ -134,6 +213,27 @@ public class InterPixAutomaticoClient {
 	}
 
 	record Cancelamento(String status) {
+	}
+
+	/** O que o sistema decide para a cobrança do mês. */
+	public record NovaCobranca(String idRec, String infoAdicional, LocalDate dataDeVencimento, BigDecimal valor) {
+	}
+
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record CorpoDaCobranca(String idRec, String infoAdicional, CalendarioDaCobranca calendario,
+			ValorDaCobranca valor, Boolean ajusteDiaUtil, Recebedor recebedor) {
+	}
+
+	record CalendarioDaCobranca(String dataDeVencimento) {
+	}
+
+	record ValorDaCobranca(String original) {
+	}
+
+	record Recebedor(String agencia, String conta, String tipoConta) {
+	}
+
+	record CancelamentoDeBoleto(String motivoCancelamento) {
 	}
 
 }

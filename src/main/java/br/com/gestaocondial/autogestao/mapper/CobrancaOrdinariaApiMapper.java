@@ -8,6 +8,8 @@ import java.util.List;
 import org.mapstruct.Mapper;
 
 import br.com.gestaocondial.autogestao.dto.CobrancaOrdinariaDto;
+import br.com.gestaocondial.autogestao.enumeration.EtapaPixAutomaticoEnum;
+import br.com.gestaocondial.autogestao.enumeration.OrigemCobrancaEnum;
 import br.com.gestaocondial.autogestao.enumeration.SituacaoCobrancaEnum;
 
 /**
@@ -36,6 +38,26 @@ public interface CobrancaOrdinariaApiMapper {
 	default br.com.gestaocondial.autogestao.api.model.CobrancaOrdinaria.SituacaoEnum map(SituacaoCobrancaEnum value) {
 		return value == null ? null
 				: br.com.gestaocondial.autogestao.api.model.CobrancaOrdinaria.SituacaoEnum.valueOf(value.name());
+	}
+
+	default OrigemCobrancaEnum map(br.com.gestaocondial.autogestao.api.model.CobrancaOrdinaria.OrigemCobrancaEnum value) {
+		return value == null ? null : OrigemCobrancaEnum.valueOf(value.name());
+	}
+
+	default br.com.gestaocondial.autogestao.api.model.CobrancaOrdinaria.OrigemCobrancaEnum map(OrigemCobrancaEnum value) {
+		return value == null ? null
+				: br.com.gestaocondial.autogestao.api.model.CobrancaOrdinaria.OrigemCobrancaEnum.valueOf(value.name());
+	}
+
+	default EtapaPixAutomaticoEnum map(
+			br.com.gestaocondial.autogestao.api.model.CobrancaOrdinaria.EtapaPixAutomaticoEnum value) {
+		return value == null ? null : EtapaPixAutomaticoEnum.valueOf(value.name());
+	}
+
+	default br.com.gestaocondial.autogestao.api.model.CobrancaOrdinaria.EtapaPixAutomaticoEnum map(
+			EtapaPixAutomaticoEnum value) {
+		return value == null ? null
+				: br.com.gestaocondial.autogestao.api.model.CobrancaOrdinaria.EtapaPixAutomaticoEnum.valueOf(value.name());
 	}
 
 	// `format: date-time` gera OffsetDateTime no modelo de wire; a entidade guarda LocalDateTime

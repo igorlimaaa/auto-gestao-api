@@ -32,6 +32,12 @@ public record InterProperties(String urlBase, String diretorioCredenciais, Strin
 		return pixAutomatico != null && pixAutomatico.habilitado();
 	}
 
+	/** Quantos dias antes do vencimento a cobr do mês é criada (entre 2 e 10, exigência do Bacen). */
+	public int diasAntesDoVencimentoPixAutomatico() {
+		int dias = pixAutomatico == null ? 7 : pixAutomatico.diasAntesDoVencimento();
+		return Math.max(2, Math.min(10, dias));
+	}
+
 	public List<String> unidadesLiberadasParaPixAutomatico() {
 		if (pixAutomatico == null || pixAutomatico.unidadesLiberadas() == null) {
 			return List.of();
@@ -47,9 +53,10 @@ public record InterProperties(String urlBase, String diretorioCredenciais, Strin
 	 * @param unidadesLiberadas fora do sandbox, as ÚNICAS unidades em que o Pix Automático pode
 	 *            escrever no banco. Cada item é {@code [idCondominio:][bloco/]numero} — ex.:
 	 *            {@code 1:1203}. Vazia por padrão.
+	 * @param diasAntesDoVencimento a partir de quando (D-n) a cobr do mês é criada; padrão 7.
 	 */
 	public record PixAutomatico(@DefaultValue("false") boolean habilitado, String escopos,
-			@DefaultValue List<String> unidadesLiberadas) {
+			@DefaultValue List<String> unidadesLiberadas, @DefaultValue("7") int diasAntesDoVencimento) {
 	}
 
 }
