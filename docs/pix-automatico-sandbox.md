@@ -67,3 +67,36 @@ INTER_PIX_PRODUCAO_LEITURA_DIR=./credenciais-inter ./mvnw test -Dtest=InterPixAu
 Conclusão: a aplicação de produção do Inter já tem os escopos de escrita do Pix Automático e os
 endpoints `/pix/v2/rec`, `/pix/v2/cobr` e `/pix/v2/locrec` respondem no padrão Bacen. Nenhuma
 escrita foi feita em produção.
+
+## Produção — escrita só com o apto 1203 (2026-12-08, ~17:53 UTC)
+
+Autorizado pelo dono, só para a unidade 1203 (devedora: titular do 1203). **Nenhuma cobrança
+(`/pix/v2/cobr`) foi criada** — sem cobrança não há débito, mesmo com a recorrência aprovada.
+Teste: `InterPixAutomaticoProducao1203SmokeTest` (opt-in `INTER_PIX_1203_DIR`; só aceita token,
+`POST locrec`, `POST rec`, `GET rec/{id}` e `PATCH rec/{id}` com `CANCELADA`; o CPF do devedor tem
+de bater com o hash em `credenciais-inter/<id>/devedor-1203.sha256`, fora do Git; nada de CPF/nome
+impresso).
+
+| Chamada | HTTP | Observação |
+|---|---|---|
+| `POST /pix/v2/locrec` (corpo vazio) | 201 | `{id, location, criacao}`; `location` = `spi-qrcode.bancointer.com.br/spi/pj/v2/rec/<uuid>` |
+| `POST /pix/v2/rec` (1ª tentativa) | 400 | `violacoes[].propriedade = recPost.body.vinculo.objeto`: **máximo 35 caracteres** |
+| `POST /pix/v2/rec` (reaproveitando a mesma `loc`) | 201 | `status=CRIADA`, `ativacao.tipoJornada=AGUARDANDO_DEFINICAO`, `idRec=RR...`, `loc{id,location,criacao,idRec}`, `recebedor{cnpj,nome,convenio}` |
+| `GET /pix/v2/rec/{idRec}` | 200 | igual + `politicaRetentativa`, `solicitacao[]`, **`dadosQR{jornada: JORNADA_2, pixCopiaECola}`** |
+
+Corpo usado: `vinculo{objeto, contrato: "1203-TESTE", devedor{cpf, nome}}`,
+`calendario{dataInicial: "2027-01-10", periodicidade: "MENSAL"}`, `valor{valorRec: "1000.00"}`,
+`politicaRetentativa: "PERMITE_3R_7D"`, `loc: <id da locrec>`.
+
+Observações:
+
+- **`vinculo.objeto` ≤ 35 caracteres.**
+- Na criação o Inter responde `tipoJornada = AGUARDANDO_DEFINICAO`; a jornada (`JORNADA_2`) só
+  aparece em `dadosQR` no `GET`. O copia-e-cola só vem no `GET`, não no `POST`.
+- O copia-e-cola tem o valor (campo 54 = `1000.00`) e a URL da location (campo 80), sem chave Pix:
+  não é pagável como Pix comum.
+- **No app do pagador**, o copia-e-cola abriu a tela de autorização de Pix Automático corretamente.
+  A recorrência **não foi aprovada**; depois disso o `GET` seguia com `status=CRIADA` e
+  `solicitacao=[]`.
+- Recorrência de teste: `idRec = RR0041696820261208RKB0alIJaT7` (loc 197492). Cancelamento
+  (`PATCH ... {"status":"CANCELADA"}`) **pendente da confirmação do dono**.
