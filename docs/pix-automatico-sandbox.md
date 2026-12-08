@@ -112,3 +112,12 @@ Rodando local (`dev,pix-producao-local`, job da cobrança mensal desligado), log
 QR e copia-e-cola. O dono leu o QR no app do banco sem aprovar. "Cancelar Pix Automático" pela tela
 cancelou no Inter: `GET /pix/v2/rec` devolveu `CANCELADA`, solicitante `USUARIO_RECEBEDOR`. Nenhuma cobr
 criada, nenhum boleto cancelado. Depois do teste, o valor mínimo passou a vir da taxa do condomínio.
+
+### Adesão aprovada de verdade (1203, 2026-12-08)
+
+Com autorização explícita do dono, nova adesão pela tela: recorrência `RR00416968202612083rooItvkgOu`,
+mínimo R$ 850,00 (taxa do condomínio), `dataInicial` 10/01/2027. O dono aprovou no app do banco às
+18:55 UTC; o `GET /pix/v2/rec` passou a `APROVADA` com `ativacao.tipoJornada=JORNADA_2`, e o
+`AcompanhamentoPixAutomaticoJob` atualizou o registro local para `APROVADA` às 16:00 (BRT). O job da
+cobrança mensal ficou desligado (`cron-cobranca=-`): nenhuma cobr criada, nenhum boleto cancelado. A
+autorização continua ativa para o teste da troca do boleto de janeiro, que depende de nova autorização.
