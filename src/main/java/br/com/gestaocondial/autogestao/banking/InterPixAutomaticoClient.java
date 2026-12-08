@@ -114,7 +114,7 @@ public class InterPixAutomaticoClient {
 				new CalendarioDaCobranca(nova.dataDeVencimento().toString()),
 				new ValorDaCobranca(nova.valor().setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()), true,
 				new Recebedor(credencial.agencia() == null ? AGENCIA_INTER : credencial.agencia(),
-						credencial.contaCorrente(), "CORRENTE"));
+						credencial.contaCorrente().replaceAll("\\D", ""), "CORRENTE"));
 		InterCobrancaRecorrente resposta = cliente.executar(idCondominio, c -> c.put()
 				.uri("/pix/v2/cobr/{txid}", txid)
 				.contentType(MediaType.APPLICATION_JSON)

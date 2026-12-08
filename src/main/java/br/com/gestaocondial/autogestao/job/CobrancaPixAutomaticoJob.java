@@ -12,7 +12,8 @@ import lombok.extern.slf4j.Slf4j;
 /**
  * De hora em hora (minuto 20, longe da sincronização dos boletos): troca o boleto do mês pela cobr do
  * Pix Automático nas unidades com autorização aprovada e acompanha as trocas em andamento. Com o Pix
- * Automático desligado, não roda.
+ * Automático desligado, não roda. {@code banking.inter.pix-automatico.cron-cobranca=-} desliga só este job
+ * (o profile {@code pix-producao-local} já vem assim: teste de adesão sem nenhuma cobr real).
  */
 @Slf4j
 @Component
@@ -23,7 +24,7 @@ public class CobrancaPixAutomaticoJob {
 
 	private final InterProperties propriedades;
 
-	@Scheduled(cron = "0 20 * * * *")
+	@Scheduled(cron = "${banking.inter.pix-automatico.cron-cobranca:0 20 * * * *}")
 	public void processar() {
 		if (!propriedades.pixAutomaticoHabilitado()) {
 			return;
