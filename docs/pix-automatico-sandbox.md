@@ -98,5 +98,8 @@ Observações:
 - **No app do pagador**, o copia-e-cola abriu a tela de autorização de Pix Automático corretamente.
   A recorrência **não foi aprovada**; depois disso o `GET` seguia com `status=CRIADA` e
   `solicitacao=[]`.
-- Recorrência de teste: `idRec = RR0041696820261208RKB0alIJaT7` (loc 197492). Cancelamento
-  (`PATCH ... {"status":"CANCELADA"}`) **pendente da confirmação do dono**.
+- Recorrência de teste: `idRec = RR0041696820261208RKB0alIJaT7` (loc 197492), **cancelada** às
+  17:57 UTC: `PATCH /pix/v2/rec/{idRec}` com `{"status":"CANCELADA"}` → 200, `status=CANCELADA`.
+  O `GET` seguinte traz `encerramento.cancelamento{solicitante: USUARIO_RECEBEDOR, descricao}` e o
+  histórico em `atualizacao[]` (o PATCH devolve em ordem cronológica; o GET, do mais recente para o
+  mais antigo). O `dadosQR` continua vindo após o cancelamento.
