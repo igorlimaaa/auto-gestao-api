@@ -200,7 +200,10 @@ só foi testada com mocks).
   `PERMITE_3R_7D`.
 - **Acompanhamento** (`AcompanhamentoPixAutomaticoJob`, a cada 30 min, só com a flag ligada):
   reconsulta `CRIADA`/`APROVADA` e atualiza a situação (aprovação, recusa, expiração, cancelamento
-  pelo pagador). Webhook fica para depois.
+  pelo pagador). Webhook fica para depois. Para a aprovação não esperar até 30 min, o
+  `GET /unidade/{id}/pix-automatico` de uma autorização `CRIADA` reconsulta o Inter na hora (só leitura,
+  no máx. 1 vez a cada 10 s por autorização, via `dt_ultima_consulta_banco`; falha do banco devolve o
+  gravado), e a tela do morador repete esse GET enquanto mostra o QR Code.
 - **Cobrança do mês, sem boleto** (`CobrancaPixAutomaticoImpl`, `CobrancaPixAutomaticoJob` de hora em hora,
   minuto 20; `cron-cobranca=-` desliga — e o profile `pix-producao-local` vem desligado). Os boletos
   recorrentes do condomínio no Inter só foram emitidos até 10/12/2026; depois disso a cobrança do mês

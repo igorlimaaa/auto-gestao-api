@@ -326,6 +326,52 @@ class PixAutomaticoControllerTest {
 		assertEquals(0, pixAutomaticoService.acompanhar());
 	}
 
+	@Test
+	void consultaComQrNaTelaMostraAAprovacaoNaHora() throws Exception {
+		mockMvc.perform(post(url(unidade101)).with(morador("morador101@teste.com"))).andExpect(status().isOk());
+		when(pix.consultarRecorrencia(anyLong(), anyString()))
+				.thenReturn(new InterRecorrencia("RRTESTE101", "APROVADA", null));
+
+		// Logo depois de ativar, ainda dentro do intervalo mínimo: lê só o gravado.
+		mockMvc.perform(get(url(unidade101)).with(morador("morador101@teste.com")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.situacao").value("CRIADA"));
+		verify(pix, times(1)).consultarRecorrencia(anyLong(), anyString());
+
+		// Passado o intervalo, a consulta pergunta ao banco e já grava a aprovação.
+		envelhecerUltimaConsulta(unidade101);
+		mockMvc.perform(get(url(unidade101)).with(morador("morador101@teste.com")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.situacao").value("APROVADA"))
+				.andExpect(jsonPath("$.pixCopiaECola").doesNotExist());
+		verify(pix, times(2)).consultarRecorrencia(anyLong(), anyString());
+		assertEquals(SituacaoPixAutomaticoEnum.APROVADA,
+				autorizacaoRepository.findFirstByUnidadeIdOrderByIdDesc(unidade101.getId()).orElseThrow().getSituacao());
+
+		// Aprovada, não reconsulta mais a cada abertura da tela (isso é com o acompanhamento).
+		envelhecerUltimaConsulta(unidade101);
+		mockMvc.perform(get(url(unidade101)).with(morador("morador101@teste.com"))).andExpect(status().isOk());
+		verify(pix, times(2)).consultarRecorrencia(anyLong(), anyString());
+	}
+
+	@Test
+	void falhaDoBancoNaConsultaDevolveOGravado() throws Exception {
+		mockMvc.perform(post(url(unidade101)).with(morador("morador101@teste.com"))).andExpect(status().isOk());
+		when(pix.consultarRecorrencia(anyLong(), anyString())).thenThrow(new IllegalStateException("fora do ar"));
+
+		envelhecerUltimaConsulta(unidade101);
+		mockMvc.perform(get(url(unidade101)).with(morador("morador101@teste.com")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.situacao").value("CRIADA"))
+				.andExpect(jsonPath("$.pixCopiaECola").value(COPIA_E_COLA));
+	}
+
+	private void envelhecerUltimaConsulta(Unidade unidade) {
+		var a = autorizacaoRepository.findFirstByUnidadeIdOrderByIdDesc(unidade.getId()).orElseThrow();
+		a.setDataUltimaConsultaBanco(java.time.LocalDateTime.now().minusMinutes(1));
+		autorizacaoRepository.save(a);
+	}
+
 	// ------------------------------------------------------------------ apoio
 
 	private static String url(Unidade unidade) {

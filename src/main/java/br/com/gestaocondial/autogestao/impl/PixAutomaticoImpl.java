@@ -88,6 +88,8 @@ public class PixAutomaticoImpl implements PixAutomaticoService {
 
 	private final TransactionTemplate transacao;
 
+	static final java.time.Duration INTERVALO_MINIMO_DE_RECONSULTA = java.time.Duration.ofSeconds(10);
+
 	/** Um pedido por unidade de cada vez: dois cliques não criam duas recorrências. */
 	private final Map<Long, Object> travasPorUnidade = new ConcurrentHashMap<>();
 
@@ -160,6 +162,7 @@ public class PixAutomaticoImpl implements PixAutomaticoService {
 			// 3) copia-e-cola: só vem no GET
 			try {
 				aplicar(autorizacao, pixAutomatico.consultarRecorrencia(idCondominio, idRec));
+				autorizacao.setDataUltimaConsultaBanco(LocalDateTime.now());
 				autorizacao = salvar(autorizacao);
 			} catch (RuntimeException e) {
 				log.warn("Recorrência {} criada, mas a consulta do copia-e-cola falhou; o acompanhamento busca depois.",
@@ -178,7 +181,38 @@ public class PixAutomaticoImpl implements PixAutomaticoService {
 		AutorizacaoPixAutomatico autorizacao = autorizacaoRepository.findFirstByUnidadeIdOrderByIdDesc(idUnidade)
 				.orElseThrow(() -> new AutorizacaoPixAutomaticoNaoEncontradaException(
 						"A unidade ainda não pediu o Pix Automático."));
-		return paraDto(autorizacao, alcance);
+		return paraDto(reconsultarSeAguardandoAprovacao(autorizacao), alcance);
+	}
+
+	/**
+	 * Enquanto a tela mostra o QR Code ({@code CRIADA}), a aprovação feita no app do banco aparece na hora,
+	 * sem esperar o acompanhamento (a cada 30 min): a consulta reconsulta o Inter, no máximo uma vez a cada
+	 * {@link #INTERVALO_MINIMO_DE_RECONSULTA} por autorização. Só leitura no banco; falha dele devolve o que
+	 * está gravado.
+	 */
+	private AutorizacaoPixAutomatico reconsultarSeAguardandoAprovacao(AutorizacaoPixAutomatico autorizacao) {
+		LocalDateTime agora = LocalDateTime.now();
+		LocalDateTime ultima = autorizacao.getDataUltimaConsultaBanco();
+		if (autorizacao.getSituacao() != SituacaoPixAutomaticoEnum.CRIADA || autorizacao.getIdRec() == null
+				|| !propriedades.pixAutomaticoHabilitado()
+				|| ultima != null && ultima.isAfter(agora.minus(INTERVALO_MINIMO_DE_RECONSULTA))) {
+			return autorizacao;
+		}
+		try {
+			SituacaoPixAutomaticoEnum antes = autorizacao.getSituacao();
+			aplicar(autorizacao, pixAutomatico.consultarRecorrencia(autorizacao.getUnidade().getCondominio().getId(),
+					autorizacao.getIdRec()));
+			autorizacao.setDataUltimaConsultaBanco(agora);
+			AutorizacaoPixAutomatico salva = salvar(autorizacao);
+			if (antes != salva.getSituacao()) {
+				log.info("Pix Automático da unidade {}: {} -> {} (consulta da tela)", salva.getUnidade().getId(), antes,
+						salva.getSituacao());
+			}
+			return salva;
+		} catch (RuntimeException e) {
+			log.warn("Falha ao reconsultar a recorrência {}: {}", autorizacao.getIdRec(), e.getMessage());
+			return autorizacao;
+		}
 	}
 
 	@Override
