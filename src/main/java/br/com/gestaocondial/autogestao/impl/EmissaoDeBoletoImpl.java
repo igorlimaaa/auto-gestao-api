@@ -461,8 +461,9 @@ public class EmissaoDeBoletoImpl implements EmissaoDeBoletoService {
 
 	/**
 	 * Quem paga: o devedor do Pix Automático, se for morador da unidade; senão o primeiro morador cadastrado
-	 * nela com CPF/CNPJ. Endereço: o do morador, se completo; senão o do condomínio, com a unidade no
-	 * complemento. O Inter exige endereço, cidade, UF e CEP.
+	 * nela com CPF/CNPJ. Endereço: sempre o do <b>cadastro do condomínio</b> (rua, bairro, cidade, UF, CEP),
+	 * com a unidade no complemento — o endereço próprio do morador não é usado. O Inter exige rua, cidade, UF
+	 * e CEP.
 	 */
 	private DadosDoPagador pagador(Unidade unidade) {
 		List<Pessoa> moradores = pessoaRepository.findByUnidadeIdOrderByIdAsc(unidade.getId());
@@ -473,14 +474,13 @@ public class EmissaoDeBoletoImpl implements EmissaoDeBoletoService {
 		if (pessoa == null) {
 			return DadosDoPagador.sem("Nenhum morador com CPF cadastrado na unidade.");
 		}
-		Endereco endereco = completo(pessoa.getEndereco()) ? pessoa.getEndereco()
-				: unidade.getCondominio().getEndereco();
+		Endereco endereco = unidade.getCondominio().getEndereco();
 		if (!completo(endereco)) {
 			return DadosDoPagador.sem("Endereço do condomínio sem rua, CEP, cidade ou UF — complete o cadastro.");
 		}
 		String documento = documento(pessoa);
-		String complemento = endereco == pessoa.getEndereco() ? endereco.getComplemento()
-				: rotulo(unidade) + (endereco.getComplemento() == null ? "" : " " + endereco.getComplemento());
+		String complemento = rotulo(unidade)
+				+ (endereco.getComplemento() == null ? "" : " " + endereco.getComplemento());
 		return new DadosDoPagador(new Pagador(documento, documento.length() == 11 ? "FISICA" : "JURIDICA",
 				cortar(pessoa.getNomeCompleto(), 100), cortar(endereco.getEndereco(), 90), null,
 				cortar(complemento, 30), cortar(endereco.getBairro(), 60), cortar(endereco.getCidade(), 60),

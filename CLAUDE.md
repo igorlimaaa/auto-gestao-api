@@ -241,8 +241,8 @@ só foi testada com mocks).
   `<número>-<MMAA>` (`1203-0127`, ≤ 15 caracteres; compatível com o padrão "número-ano" da importação).
   Multa `PERCENTUAL` = `valorMulta`; mora `TAXAMENSAL` = `valorJuros` (% ao mês); sem valor, o boleto vai sem.
   `numDiasAgenda` = `dias-agenda` (60). Pagador: o devedor do Pix, senão o primeiro morador da unidade com
-  CPF/CNPJ; endereço do morador se completo, senão o do condomínio com a unidade no complemento — o Inter
-  exige rua, CEP, **cidade e UF** (`tb_endereco.ds_cidade`/`sg_uf`, V19); sem eles a unidade fica sem boleto
+  CPF/CNPJ; endereço com a unidade no complemento — o Inter
+  exige rua, CEP, **cidade e UF** — lidos sempre do **endereço do condomínio** (`tb_endereco` via `tb_condominio.id_endereco`; `ds_bairro`/`ds_cidade`/`sg_uf`, V19), nunca do morador; sem eles a unidade fica sem boleto
   (log). 4xx do banco → `etapaBoleto = FALHOU` (aviso na tela); falha temporária repete na rodada seguinte.
 - **Aumento da taxa**: o `valorMinimoRecebedor` não pode ser revisado no banco (o `PATCH /rec` do Bacen
   não aceita valor). A cobr do mês já sai com a taxa nova; a API sinaliza `taxaAcimaDoMinimo` para a tela

@@ -182,6 +182,8 @@ class EmissaoDeBoletoImplTest {
 		assertEquals(0, new BigDecimal("1").compareTo(boleto.mora().taxa()));
 		assertEquals("12345678909", boleto.pagador().cpfCnpj());
 		assertEquals("FISICA", boleto.pagador().tipoPessoa());
+		assertEquals("Rua Pio IX, 496", boleto.pagador().endereco());
+		assertEquals("Torre", boleto.pagador().bairro());
 		assertEquals("Recife", boleto.pagador().cidade());
 		assertEquals("PE", boleto.pagador().uf());
 		assertEquals("50710265", boleto.pagador().cep());
@@ -459,6 +461,9 @@ class EmissaoDeBoletoImplTest {
 
 	private Pessoa morador(Unidade unidade) {
 		Pessoa pessoa = new Pessoa();
+		// Endereço próprio do morador, completo: a emissão tem que ignorá-lo e usar o do condomínio.
+		pessoa.setEndereco(enderecoRepository.save(new Endereco(null, 1001000L, "Av. Paulista, 1000", null,
+				"Bela Vista", "São Paulo", "SP")));
 		pessoa.setNomeCompleto("Morador " + unidade.getNumero());
 		pessoa.setEmail("morador" + unidade.getNumero() + "@teste.com");
 		pessoa.setCpf("123.456.789-09");
